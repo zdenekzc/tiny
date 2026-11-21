@@ -283,17 +283,17 @@ if command -v fakeroot > /dev/null 2>&1; then
     fakeroot -- bash -c '
         set -eu
         W="$1"; BASE="$2"; PUSH="$3"; OUT="$4"
-        gzip -dc "$BASE" | tar -xf - -C "$W"
+        gzip -dc "$BASE" | tar --same-owner -xf - -C "$W"
         cp -a "$PUSH/." "$W/"
         # the payload was built by the host user; make it "local" in the guest
         find "$W/extras" -exec chown 1000:1000 {} +
         ( cd "$W" && find . -mindepth 1 -maxdepth 1 -printf "%P\0" |
-            tar --null -cf - -T - ) | gzip -9 -n > "$OUT"
+            tar --null --numeric-owner -cf - -T - ) | gzip -9 -n > "$OUT"
     ' repack "$W" "${BASE_RAMDISK}" "${PUSH_A64}" "${RAMDISK_A64}"
     echo "  (fakeroot: stock owners and setuid bits preserved)"
 else
     echo "  note: fakeroot missing — owners flattened to 1000, sudo/Packages stay broken"
-    gzip -dc "${BASE_RAMDISK}" | tar -xf - -C "${W}"
+    gzip -dc "${BASE_RAMDISK}" | tar --same-owner -xf - -C "${W}"
     cp -a "${PUSH_A64}/." "${W}/"
     ( cd "${W}" && find . -mindepth 1 -maxdepth 1 -printf '%P\0' |
         tar --null --owner=1000 --group=1000 -cf - -T - ) \

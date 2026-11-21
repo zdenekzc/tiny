@@ -29,6 +29,18 @@
 #   INITRD=_build/ramdisk.tgz ./scripts/toaru-vm.sh start
 set -euo pipefail
 
+# Run the whole script under ONE fakeroot session: fakeroot keeps its owner
+# database per invocation, so unpacking and repacking in separate sessions
+# loses the stock owners (home/local would become root 750 and the desktop
+# falls back to "/" icons).  Without fakeroot the setuid root of /bin/sudo
+# is lost, so say so loudly.
+if [[ -z ${MKISO_UNDER_FAKEROOT:-} ]]; then
+    if command -v fakeroot > /dev/null 2>&1; then
+        exec fakeroot -- env MKISO_UNDER_FAKEROOT=1 bash "$0" "$@"
+    fi
+    echo "warning: fakeroot missing — sudo loses its setuid bit (sudo dnf install fakeroot)" >&2
+fi
+
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TOP=$(cd "$HERE/.." && pwd)
 # The ISO is downloaded into _import/download by tests/run-toaru.sh or
@@ -79,19 +91,8 @@ while IFS= read -r path; do
     fi
 done < <(isoinfo -R -f -i "$ISO_IN")
 
-# Unpack and repack under fakeroot: a plain extraction as a normal user loses
-# the stock owners and the setuid bits (/bin/sudo must stay setuid root, or
-# it answers "effective uid is not 0").  Without fakeroot the owners would be
-# flattened and sudo stays broken, so say so loudly.
-if command -v fakeroot > /dev/null 2>&1; then
-    FR=(fakeroot --)
-else
-    FR=()
-    echo "warning: fakeroot missing — sudo loses its setuid bit (sudo dnf install fakeroot)" >&2
-fi
-
 echo "== unpacking ramdisk.igz"
-"${FR[@]}" bash -c 'gzip -dc "$1" | tar -xf - -C "$2"' _ "$WORK/base/ramdisk.igz" "$WORK/ramdisk"
+bash -c 'gzip -dc "$1" | tar --same-owner -xf - -C "$2"' _ "$WORK/base/ramdisk.igz" "$WORK/ramdisk"
 
 # mc on PATH: a symlink to the payload binary in /extras (saves a 500 kB
 # copy; argv[0] is only used for the usage message).
@@ -118,7 +119,7 @@ if [[ -d "$SRC_EXTRA" ]]; then
 fi
 
 echo "== repacking ramdisk.igz"
-"${FR[@]}" bash -c '
+bash -c '
     set -eu
     cd "$1"
     # Stock owners (root for system files, setuid kept) come from the
@@ -126,7 +127,7 @@ echo "== repacking ramdisk.igz"
     # user (uid/gid 1000).  Forcing owner 1000 on everything made /bin/sudo
     # non-setuid and not root-owned.
     if [ -d "$2" ]; then chown -R 1000:1000 "$2"; fi
-    find . -mindepth 1 -maxdepth 1 -printf "%P\0" | tar --null -cf - -T -
+    find . -mindepth 1 -maxdepth 1 -printf "%P\0" | tar --null --numeric-owner -cf - -T -
 ' _ "$WORK/ramdisk" "$EXTRA_DIR" | gzip -9 -n > "$WORK/base/ramdisk.igz"
 
 echo "== rebuilding fat.img"
