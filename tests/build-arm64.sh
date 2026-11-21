@@ -34,6 +34,7 @@ die() { echo "error: $*" >&2; exit 1; }
 need qemu-system-aarch64
 need curl
 need unzip
+need fakeroot
 
 # Return the directory holding a usable local build, or nothing.
 local_build_src() {

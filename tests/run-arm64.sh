@@ -54,6 +54,7 @@ die() { echo "error: $*" >&2; exit 1; }
 need qemu-system-aarch64
 need curl
 need unzip
+need fakeroot
 
 # ------------------------------------------------------- 1) artefacts
 # The official v2.3.2 release ships aarch64-virt.zip with exactly the three

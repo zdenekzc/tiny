@@ -79,8 +79,19 @@ while IFS= read -r path; do
     fi
 done < <(isoinfo -R -f -i "$ISO_IN")
 
+# Unpack and repack under fakeroot: a plain extraction as a normal user loses
+# the stock owners and the setuid bits (/bin/sudo must stay setuid root, or
+# it answers "effective uid is not 0").  Without fakeroot the owners would be
+# flattened and sudo stays broken, so say so loudly.
+if command -v fakeroot > /dev/null 2>&1; then
+    FR=(fakeroot --)
+else
+    FR=()
+    echo "warning: fakeroot missing — sudo loses its setuid bit (sudo dnf install fakeroot)" >&2
+fi
+
 echo "== unpacking ramdisk.igz"
-gzip -dc "$WORK/base/ramdisk.igz" | tar -xf - -C "$WORK/ramdisk"
+"${FR[@]}" bash -c 'gzip -dc "$1" | tar -xf - -C "$2"' _ "$WORK/base/ramdisk.igz" "$WORK/ramdisk"
 
 # mc on PATH: a symlink to the payload binary in /extras (saves a 500 kB
 # copy; argv[0] is only used for the usage message).
@@ -107,15 +118,16 @@ if [[ -d "$SRC_EXTRA" ]]; then
 fi
 
 echo "== repacking ramdisk.igz"
-(
-    cd "$WORK/ramdisk"
-    # The live image belongs to the "local" user (uid/gid 1000); only a few
-    # symlinks are root-owned in the stock ramdisk.  Forcing owner 0 here
-    # made /home/local (mode 750) inaccessible to the session, so the desktop
-    # could not chdir to ~/Desktop and fell back to showing "/" as icons.
-    find . -mindepth 1 -maxdepth 1 -printf '%P\0' |
-        tar --null --owner=1000 --group=1000 -cf - -T -
-) | gzip -9 -n > "$WORK/base/ramdisk.igz"
+"${FR[@]}" bash -c '
+    set -eu
+    cd "$1"
+    # Stock owners (root for system files, setuid kept) come from the
+    # archive; only the payload copied from the host belongs to the "local"
+    # user (uid/gid 1000).  Forcing owner 1000 on everything made /bin/sudo
+    # non-setuid and not root-owned.
+    if [ -d "$2" ]; then chown -R 1000:1000 "$2"; fi
+    find . -mindepth 1 -maxdepth 1 -printf "%P\0" | tar --null -cf - -T -
+' _ "$WORK/ramdisk" "$EXTRA_DIR" | gzip -9 -n > "$WORK/base/ramdisk.igz"
 
 echo "== rebuilding fat.img"
 mcopy -i "$WORK/base/fat.img" ::/efi/boot/bootx64.efi "$WORK/fatbase/efi/boot/bootx64.efi"

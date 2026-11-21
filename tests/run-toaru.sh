@@ -102,6 +102,7 @@ cleanup() {
 trap cleanup EXIT
 
 need curl
+need fakeroot
 need git
 need qemu-system-x86_64
 need python3
