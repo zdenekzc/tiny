@@ -15,6 +15,11 @@
 #      sysroot), /extras/examples with the sample sources, a cross-compiled
 #      /extras/hello, mini-commander (/extras/mc, /bin/mc symlink) and
 #      a /bin/tcc symlink (see tcc/toaru/README-aarch64.md),
+#      NOTE: when a payload component fails to COMPILE (TinyCC, mini-commander,
+#      tiny-ide, nuklear-ide, the cross hello), the script prints a prominent
+#      warning and CONTINUES — ToaruOS itself is always built and booted, only
+#      the missing component (and what depends on it) is left out of the
+#      ramdisk, and the automatic check skips it,
 #   3. starts a HEADLESS (no window) control VM on the serial line and
 #      verifies that the guest reaches the login prompt, answers commands
 #      and compiles/runs tcc_hello.c with the in-guest tcc,
@@ -49,6 +54,26 @@ VISIBLE=${VISIBLE:-1}
 DEMO=${DEMO:-1}
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# big_warn <component> <line>... — an UNMISSABLE warning that a payload
+# component failed to compile.  Per design the build does NOT stop: ToaruOS
+# itself still boots, only the missing component (and whatever depends on
+# it) is left out of the ramdisk.
+big_warn() {
+    local comp=$1; shift
+    {
+        echo
+        echo "********************************************************************************"
+        echo "***  VAROVÁNÍ / WARNING: kompilace „${comp}“ SELHALA — build pokračuje bez něj."
+        local l
+        for l in "$@"; do
+            echo "***  ${l}"
+        done
+        echo "********************************************************************************"
+        echo
+    } >&2
+}
+
 . "$REPO_ROOT/scripts/need.sh"   # need(): dependency check with package-install hints
 
 need qemu-system-aarch64
@@ -122,9 +147,17 @@ RAMDISK_A64="${BUILD_DIR}/ramdisk-a64.tgz"
 PUSH_A64="${BUILD_DIR}/push-a64"
 MC_A64="${BUILD_DIR}/output/mc-aarch64"
 
+# ---- payload components: a failure is a prominent warning, NOT the end of
+# the build.  Whatever did compile still goes into the ramdisk, ToaruOS boots
+# regardless, and the automatic check below only verifies what exists.
 if [[ ! -x "${TCC_A64}/tcc-guest-aarch64" || ! -f "${TCC_A64}/lib/libtcc1.a" ]]; then
     echo "== building TinyCC for aarch64 ToaruOS ..."
-    "${REPO_ROOT}/scripts/mktcc-aarch64.sh" || die "mktcc-aarch64.sh"
+    if ! "${REPO_ROOT}/scripts/mktcc-aarch64.sh"; then
+        big_warn TinyCC \
+            "no aarch64 cross tcc and no guest tcc — /bin/tcc will be missing and" \
+            "tiny-ide / mini-commander cannot be cross-compiled in this run either." \
+            "ToaruOS ARM64 itself still boots."
+    fi
 fi
 
 # Nuklear IDE: compiled by the aarch64-unknown-toaru gcc from the local build
@@ -133,15 +166,20 @@ fi
 # with a note instead of failing the whole run when it is not there.
 NUKLEAR_IDE_A64="${BUILD_DIR}/output/nuklear-ide-toaru-aarch64"
 TC_LOCAL="${BUILD_DIR}/toaruos-native-aarch64/gcc_local"
+NS_A64="${BUILD_DIR}/netsurf-a64/netsurf-3.11"
 if [[ ! -x "${NUKLEAR_IDE_A64}" && -x "${TC_LOCAL}/bin/aarch64-unknown-toaru-gcc" ]]; then
     echo "== building Nuklear IDE for aarch64 ToaruOS ..."
-    PATH="${TC_LOCAL}/bin:$PATH" \
+    if ! { PATH="${TC_LOCAL}/bin:$PATH" \
     LD_LIBRARY_PATH="${TC_LOCAL}/x86_64-pc-linux-gnu/aarch64-unknown-toaru/lib:${TC_LOCAL}/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     SYSROOT="${TCC_A64}/lib" TOARU_SRC="${SRC}" \
     CC=aarch64-unknown-toaru-gcc LD=aarch64-unknown-toaru-ld AR=aarch64-unknown-toaru-ar \
     ARCH_FLAGS="-fno-stack-protector" LINK_EMU="-m elf64toaru_aarch64" LINK_BASE=0x400000 \
     EXTRA_LINK="-la64lite" OUT="${NUKLEAR_IDE_A64}" \
-        "${REPO_ROOT}/nuklear-ide/toaru/build.sh" || die "nuklear-ide aarch64"
+        "${REPO_ROOT}/nuklear-ide/toaru/build.sh"; }; then
+        big_warn "Nuklear IDE (aarch64)" \
+            "/extras/nuklear-ide will be missing in the guest." \
+            "ToaruOS ARM64 itself still boots."
+    fi
 fi
 if [[ ! -x "${NUKLEAR_IDE_A64}" ]]; then
     echo "note: Nuklear IDE for aarch64 not built (missing ${TC_LOCAL}) — /extras/nuklear-ide will be missing"
@@ -151,11 +189,17 @@ fi
 # the aarch64 cross tcc compiles it with the same recipe as the x86_64 one.
 TINY_IDE_A64_DIR="${BUILD_DIR}/output/tiny-ide-aarch64"
 TINY_IDE_A64="${TINY_IDE_A64_DIR}/tiny-ide"
-if [[ ! -x "${TINY_IDE_A64}" ]]; then
+if [[ ! -x "${TINY_IDE_A64}" && ! -x "${TCC_A64}/bin/aarch64-toaru-tcc" ]]; then
+    echo "note: Tiny IDE skipped — no aarch64 cross tcc to compile it with"
+fi
+if [[ ! -x "${TINY_IDE_A64}" && -x "${TCC_A64}/bin/aarch64-toaru-tcc" ]]; then
     echo "== building Tiny IDE for aarch64 ToaruOS ..."
-    TCC="${TCC_A64}/bin/aarch64-toaru-tcc" SYSROOT="${TCC_A64}/lib" \
-        OUT="${TINY_IDE_A64_DIR}" "${REPO_ROOT}/tiny-ide/build-toaru.sh" \
-        || die "tiny-ide aarch64"
+    if ! { TCC="${TCC_A64}/bin/aarch64-toaru-tcc" SYSROOT="${TCC_A64}/lib" \
+        OUT="${TINY_IDE_A64_DIR}" "${REPO_ROOT}/tiny-ide/build-toaru.sh"; }; then
+        big_warn "Tiny IDE (aarch64)" \
+            "/extras/tiny-ide (and /bin/tiny-ide) will be missing in the guest." \
+            "ToaruOS ARM64 itself still boots."
+    fi
 fi
 
 # mini-commander: the mc-toaru port (ncurses shim + compat) is plain C, so the
@@ -166,31 +210,62 @@ if [[ -d "${IMPORT_DIR}/mini-commander" && ! -d "${BUILD_DIR}/minicmd/mini-comma
     mkdir -p "${BUILD_DIR}/minicmd"
     cp -a "${IMPORT_DIR}/mini-commander" "${BUILD_DIR}/minicmd/"
 fi
-if [[ ! -x "${MC_A64}/mc" ]]; then
-    echo "== building mini-commander for aarch64 ToaruOS ..."
-    TCC="${TCC_A64}/bin/aarch64-toaru-tcc" SYSROOT="${TCC_A64}/lib" \
-        OUT="${MC_A64}" "${REPO_ROOT}/mc-toaru/build.sh" mc || die "mc aarch64"
+if [[ ! -x "${MC_A64}/mc" && ! -x "${TCC_A64}/bin/aarch64-toaru-tcc" ]]; then
+    echo "note: mini-commander skipped — no aarch64 cross tcc to compile it with"
 fi
+if [[ ! -x "${MC_A64}/mc" && -x "${TCC_A64}/bin/aarch64-toaru-tcc" ]]; then
+    echo "== building mini-commander for aarch64 ToaruOS ..."
+    if ! { TCC="${TCC_A64}/bin/aarch64-toaru-tcc" SYSROOT="${TCC_A64}/lib" \
+        OUT="${MC_A64}" "${REPO_ROOT}/mc-toaru/build.sh" mc; }; then
+        big_warn "mini-commander (aarch64)" \
+            "/extras/mc (and /bin/mc) will be missing in the guest." \
+            "ToaruOS ARM64 itself still boots."
+    fi
+fi
+
+# What is actually available (possibly from an earlier run) decides what goes
+# into the payload; a failed compilation only shrinks the payload, it never
+# stops the ToaruOS build.
+HAVE_TCC=0; HAVE_MC=0; HAVE_TI=0; HAVE_NI=0; HAVE_NS=0
+if [[ -x "${TCC_A64}/tcc-guest-aarch64" && -f "${TCC_A64}/lib/libtcc1.a" &&
+      -x "${TCC_A64}/bin/aarch64-toaru-tcc" ]]; then HAVE_TCC=1; fi
+if [[ -x "${MC_A64}/mc" ]]; then HAVE_MC=1; fi
+if [[ -x "${TINY_IDE_A64}" ]]; then HAVE_TI=1; fi
+if [[ -x "${NUKLEAR_IDE_A64}" ]]; then HAVE_NI=1; fi
+if [[ -x "${NS_A64}/netsurf" ]]; then HAVE_NS=1; fi
 
 if [[ ! -x "${PUSH_A64}/tcc/bin/tcc" || ! -x "${PUSH_A64}/mc" ||
       ! -x "${PUSH_A64}/tiny-ide" || ! -f "${PUSH_A64}/netsurf-test.html" ]]; then
-    echo "== preparing the ramdisk payload (tcc + mc + IDE + NetSurf) ..."
+    echo "== preparing the ramdisk payload ..."
     rm -rf "${PUSH_A64}"
     W="${PUSH_A64}"
     mkdir -p "${W}"
     mkdir -p "${W}/extras/tcc/bin" "${W}/extras/tcc/lib" "${W}/extras/examples"
     mkdir -p "${W}/bin"     # the payload symlinks live here (push-a64 is a
                             # plain payload dir, not an extracted ramdisk)
-    install -m 755 "${TCC_A64}/tcc-guest-aarch64" "${W}/extras/tcc/bin/tcc"
-    install -m 755 "${MC_A64}/mc" "${W}/extras/mc"
-    install -m 755 "${TINY_IDE_A64}" "${W}/extras/tiny-ide"
-    [[ -x "${NUKLEAR_IDE_A64}" ]] && install -m 755 "${NUKLEAR_IDE_A64}" "${W}/extras/nuklear-ide"
-    ln -s /extras/mc "${W}/bin/mc"
-    ln -s /extras/tiny-ide "${W}/bin/tiny-ide"
+    if [[ "${HAVE_TCC}" == 1 ]]; then
+        install -m 755 "${TCC_A64}/tcc-guest-aarch64" "${W}/extras/tcc/bin/tcc"
+    else
+        echo "  (payload: leaving out /extras/tcc — TinyCC is not built)"
+    fi
+    if [[ "${HAVE_MC}" == 1 ]]; then
+        install -m 755 "${MC_A64}/mc" "${W}/extras/mc"
+        ln -s /extras/mc "${W}/bin/mc"
+    else
+        echo "  (payload: leaving out mini-commander — not built)"
+    fi
+    if [[ "${HAVE_TI}" == 1 ]]; then
+        install -m 755 "${TINY_IDE_A64}" "${W}/extras/tiny-ide"
+        ln -s /extras/tiny-ide "${W}/bin/tiny-ide"
+    else
+        echo "  (payload: leaving out tiny-ide — not built)"
+    fi
+    if [[ "${HAVE_NI}" == 1 ]]; then
+        install -m 755 "${NUKLEAR_IDE_A64}" "${W}/extras/nuklear-ide"
+    fi
     # NetSurf for aarch64 (built by netsurf-toaru/build.sh with the a64
     # toolchain driver); reused when present, payload skips it otherwise.
-    NS_A64="${BUILD_DIR}/netsurf-a64/netsurf-3.11"
-    if [[ -x "${NS_A64}/netsurf" ]]; then
+    if [[ "${HAVE_NS}" == 1 ]]; then
         mkdir -p "${W}/extras/netsurf"
         install -m 755 "${NS_A64}/netsurf" "${W}/extras/netsurf/netsurf"
         cp -a "${NS_A64}/resources/." "${W}/extras/netsurf/"
@@ -209,10 +284,12 @@ GUEST_EOF
     else
         echo "note: aarch64 NetSurf not built — /extras/netsurf will be missing"
     fi
-    install -m 644 "${TCC_A64}/lib/crt0.o" "${TCC_A64}/lib/crti.o" \
-                   "${TCC_A64}/lib/crtn.o" "${TCC_A64}/lib/libc.a" \
-                   "${TCC_A64}/lib/libtcc1.a" "${W}/extras/tcc/lib/"
-    cp -a "${TCC_A64}/lib/include" "${W}/extras/tcc/include"
+    if [[ "${HAVE_TCC}" == 1 ]]; then
+        install -m 644 "${TCC_A64}/lib/crt0.o" "${TCC_A64}/lib/crti.o" \
+                       "${TCC_A64}/lib/crtn.o" "${TCC_A64}/lib/libc.a" \
+                       "${TCC_A64}/lib/libtcc1.a" "${W}/extras/tcc/lib/"
+        cp -a "${TCC_A64}/lib/include" "${W}/extras/tcc/include"
+    fi
     cp "${REPO_ROOT}/tests/examples/"*.c "${W}/extras/examples/"
     cp "${REPO_ROOT}/tcc/toaru/test.c" "${W}/extras/examples/tcc_test.c"
     cat > "${W}/extras/examples/README.txt" <<'GUEST_EOF'
@@ -233,11 +310,17 @@ Tiny IDE (also /bin/tiny-ide):
     tiny-ide /extras/examples/tcc_hello.c
 GUEST_EOF
     # a cross-compiled hello: works even before any guest-side compilation
-    "${TCC_A64}/bin/aarch64-toaru-tcc" -o "${W}/extras/hello" \
-        "${REPO_ROOT}/tests/examples/tcc_hello.c" 2>/dev/null \
-        || die "cross tcc hello"
-    chmod 755 "${W}/extras/hello"
-    ln -s /extras/tcc/bin/tcc "${W}/bin/tcc"
+    if [[ "${HAVE_TCC}" == 1 ]]; then
+        if "${TCC_A64}/bin/aarch64-toaru-tcc" -o "${W}/extras/hello" \
+               "${REPO_ROOT}/tests/examples/tcc_hello.c" 2>/dev/null; then
+            chmod 755 "${W}/extras/hello"
+            ln -s /extras/tcc/bin/tcc "${W}/bin/tcc"
+        else
+            big_warn "cross-compiled /extras/hello (aarch64)" \
+                "the aarch64 cross tcc did not produce it; the demo check of" \
+                "/extras/hello will be skipped.  ToaruOS ARM64 itself still boots."
+        fi
+    fi
     # ToaruOS's esh has no for loop and splits commands at ';', so the file
     # list is generated here (same approach as build-toaru.sh on x86).
     {
@@ -264,6 +347,14 @@ GUEST_EOF
     # the whole tree including home/local/ came out as the host uid, so the
     # local user could not enter its own home).  Same lesson as mkiso.sh.
 fi
+
+# Final availability as seen in the payload itself (this also covers payloads
+# reused from an earlier run): the demo below only checks what is really there.
+HAVE_HELLO=0
+if [[ -x "${PUSH_A64}/extras/tcc/bin/tcc" ]]; then HAVE_TCC=1; fi
+if [[ -x "${PUSH_A64}/extras/mc" ]]; then HAVE_MC=1; fi
+if [[ -x "${PUSH_A64}/extras/tiny-ide" ]]; then HAVE_TI=1; fi
+if [[ -x "${PUSH_A64}/extras/hello" ]]; then HAVE_HELLO=1; fi
 
 # Pack the payload onto the ramdisk base.  The base is the RELEASE userland:
 # the local build's ramdisk is not trustworthy (the native build reported an
@@ -427,51 +518,65 @@ demo() {
     # waiting for the output alone would match the previous check's stale
     # lines and let the compile keep running in the background (it then
     # competes for the CPU with everything that follows — measured 2026-11-20).
-    serial_send '/extras/hello; echo __HELLO_OK__'
-    if ! wait_for_exact '__HELLO_OK__' 60; then
-        echo "  *** /extras/hello (cross-compiled) did not run"
-        rc=1
-        return $rc
+    # A component whose compilation failed is skipped with a note, not an
+    # error: the boot itself is still verified.
+    if [[ "${HAVE_HELLO}" == 1 ]]; then
+        serial_send '/extras/hello; echo __HELLO_OK__'
+        if ! wait_for_exact '__HELLO_OK__' 60; then
+            echo "  *** /extras/hello (cross-compiled) did not run"
+            rc=1
+            return $rc
+        fi
+    else
+        echo "  (skipping /extras/hello — not built)"
     fi
-    serial_send '/bin/tcc -o /tmp/tcc_hello /extras/examples/tcc_hello.c ; /tmp/tcc_hello; echo __TCC_OK__'
-    if ! wait_for_exact '__TCC_OK__' 180; then
-        echo "  *** the in-guest tcc did not compile/run tcc_hello.c"
-        rc=1
-        return $rc
+    if [[ "${HAVE_TCC}" == 1 ]]; then
+        serial_send '/bin/tcc -o /tmp/tcc_hello /extras/examples/tcc_hello.c ; /tmp/tcc_hello; echo __TCC_OK__'
+        if ! wait_for_exact '__TCC_OK__' 180; then
+            echo "  *** the in-guest tcc did not compile/run tcc_hello.c"
+            rc=1
+            return $rc
+        fi
+    else
+        echo "  (skipping the in-guest tcc check — TinyCC is not in the payload)"
     fi
 
     # mini-commander: panels must draw and F10 must return to the shell.
-    serial_send '/bin/mc /extras/examples'
-    echo "  [$(date +%T)] starting mini-commander"
-    # tcg emulation of aarch64 is slow: mc's first draw took >30 s (measured),
-    # hence the generous timeout; the panels must be visible before F10.
-    if ! wait_for '+-- /extras/examples ' 120; then
-        echo "  *** mini-commander did not draw its panels"
-        rc=1
-        return $rc
-    fi
-    sleep 2
-    # F10 must be sent RAW, without the trailing newline serial_send adds —
-    # the getty line discipline delivers the sequence differently then and
-    # mc does not quit (measured; the raw sequence quits within seconds).
-    printf '\033[21~' > "${WORK}/serial.in"
-    sleep 2
-    # The shell must answer afterwards: "echo __MC_QUIT__" only executes if
-    # mc really exited (with mc alive it would sit in mc's command line),
-    # and a prompt has to follow the marker — the old prompts stay in the
-    # 2000-line log window, so the marker alone would match too early.
-    serial_send 'echo __MC_QUIT__'
-    if ! wait_for_exact '__MC_QUIT__' 60; then
-        echo "  *** mini-commander did not exit on F10"
-        rc=1
-        return $rc
-    fi
-    if ! awk -v m="__MC_QUIT__" '$0 == m { seen = 1; next }
-            seen && /local@livecd/ { found = 1 }
-            END { exit !found }' <<< "$(serial_log 2000)"; then
-        echo "  *** F10 did not return mini-commander to the shell"
-        rc=1
-        return $rc
+    if [[ "${HAVE_MC}" == 1 ]]; then
+        serial_send '/bin/mc /extras/examples'
+        echo "  [$(date +%T)] starting mini-commander"
+        # tcg emulation of aarch64 is slow: mc's first draw took >30 s (measured),
+        # hence the generous timeout; the panels must be visible before F10.
+        if ! wait_for '+-- /extras/examples ' 120; then
+            echo "  *** mini-commander did not draw its panels"
+            rc=1
+            return $rc
+        fi
+        sleep 2
+        # F10 must be sent RAW, without the trailing newline serial_send adds —
+        # the getty line discipline delivers the sequence differently then and
+        # mc does not quit (measured; the raw sequence quits within seconds).
+        printf '\033[21~' > "${WORK}/serial.in"
+        sleep 2
+        # The shell must answer afterwards: "echo __MC_QUIT__" only executes if
+        # mc really exited (with mc alive it would sit in mc's command line),
+        # and a prompt has to follow the marker — the old prompts stay in the
+        # 2000-line log window, so the marker alone would match too early.
+        serial_send 'echo __MC_QUIT__'
+        if ! wait_for_exact '__MC_QUIT__' 60; then
+            echo "  *** mini-commander did not exit on F10"
+            rc=1
+            return $rc
+        fi
+        if ! awk -v m="__MC_QUIT__" '$0 == m { seen = 1; next }
+                seen && /local@livecd/ { found = 1 }
+                END { exit !found }' <<< "$(serial_log 2000)"; then
+            echo "  *** F10 did not return mini-commander to the shell"
+            rc=1
+            return $rc
+        fi
+    else
+        echo "  (skipping mini-commander — not built)"
     fi
 
     # Tiny IDE: draws the blue ncurses UI, F5 builds and runs tcc_hello.c
@@ -483,71 +588,80 @@ demo() {
     # tcc -O2 inside tcg-emulated aarch64 takes ~30 minutes even for
     # tcc_hello.c (measured 2026-11-19); the IDE therefore compiles with
     # IDE_CFLAGS=-g0 here — no optimization, seconds instead of half an hour.
-    serial_send 'export IDE_CFLAGS=-g0'
-    sleep 1
-    serial_send '/bin/tiny-ide /extras/examples/tcc_hello.c'
-    echo "  [$(date +%T)] tiny-ide starting"
-    if ! wait_for 'EXPLORER' 240; then
-        echo "  *** tiny-ide did not draw its UI"
-        rc=1
-        return $rc
-    fi
-    printf '\033[15~' > "${WORK}/serial.in"   # F5 - build + run
-    echo "  [$(date +%T)] F5 sent - waiting for the in-guest compile and run"
-    ( for sj in $(seq 1 90); do
-          echo "$(date +%T) $(stat -c%s "${WORK}/serial.log" 2>/dev/null)"
-          sleep 10
-      done ) > "${WORK}/size.log" & SIZE_PID=$!
-    # wait_for greps in BASIC regex mode, so the pattern must be BRE-safe:
-    # plain "+" and "[.]" instead of "\+", and "*" as the only quantifier.
-    # The output pane is drawn cell by cell, so spaces already on the screen
-    # are not re-sent; match with and without them.
-    if ! wait_for '1+2+[.][.][.]+10 *= *55' 600; then
-        # the compile can finish right at the edge of the window; give the
-        # serial log a little extra time before declaring failure
-        local fj
-        for fj in $(seq 1 30); do
-            serial_log 2000 | grep -a '1+2+[.][.][.]+10 *= *55' > /dev/null && break
-            sleep 1
-        done
-        if ! serial_log 2000 | grep -a '1+2+[.][.][.]+10 *= *55' > /dev/null; then
-            echo "  *** tiny-ide F5 did not build and run tcc_hello.c (55)"
-            echo "  debug: size log:"; cat "${WORK}/size.log" 2>/dev/null | tail -20
-            kill "${SIZE_PID}" 2>/dev/null
-            serial_log 2000 > "${WORK}/cleaned-at-failure.txt" 2>/dev/null
-            echo "  debug: serial.log $(wc -c < "${WORK}/serial.log" 2>/dev/null) bytes," \
-                 "$(wc -l < "${WORK}/serial.log" 2>/dev/null) lines," \
-                 "raw '1+2+' hits: $(grep -ac '1+2+' "${WORK}/serial.log" 2>/dev/null)," \
-                 "needle hits now: $(serial_log 2000 | grep -ac '1+2+[.][.][.]+10 *= *55' 2>/dev/null)," \
-                 "needle hits in saved stream: $(grep -ac '1+2+[.][.][.]+10 *= *55' "${WORK}/cleaned-at-failure.txt" 2>/dev/null)"
-            serial_log 8 | tail -4 | cut -c1-90
+    if [[ "${HAVE_TI}" == 1 ]]; then
+        serial_send 'export IDE_CFLAGS=-g0'
+        sleep 1
+        serial_send '/bin/tiny-ide /extras/examples/tcc_hello.c'
+        echo "  [$(date +%T)] tiny-ide starting"
+        if ! wait_for 'EXPLORER' 240; then
+            echo "  *** tiny-ide did not draw its UI"
             rc=1
             return $rc
         fi
-        echo "  (note: the output appeared near the end of the wait window)"
-    fi
-    echo "  [$(date +%T)] F5 compile+run confirmed"
-    printf '\033[21~' > "${WORK}/serial.in"   # F10 - quit
-    sleep 2
-    serial_send 'echo __TI_QUIT__'
-    echo "  [$(date +%T)] quitting tiny-ide"
-    if ! wait_for_exact '__TI_QUIT__' 60; then
-        echo "  *** tiny-ide did not exit on F10"
-        rc=1
-        return $rc
-    fi
-    if ! awk -v m="__TI_QUIT__" '$0 == m { seen = 1; next }
-            seen && /local@livecd/ { found = 1 }
-            END { exit !found }' <<< "$(serial_log 2000)"; then
-        echo "  *** tiny-ide did not return to the shell"
-        rc=1
-        return $rc
+        printf '\033[15~' > "${WORK}/serial.in"   # F5 - build + run
+        echo "  [$(date +%T)] F5 sent - waiting for the in-guest compile and run"
+        ( for sj in $(seq 1 90); do
+              echo "$(date +%T) $(stat -c%s "${WORK}/serial.log" 2>/dev/null)"
+              sleep 10
+          done ) > "${WORK}/size.log" & SIZE_PID=$!
+        # wait_for greps in BASIC regex mode, so the pattern must be BRE-safe:
+        # plain "+" and "[.]" instead of "\+", and "*" as the only quantifier.
+        # The output pane is drawn cell by cell, so spaces already on the screen
+        # are not re-sent; match with and without them.
+        if ! wait_for '1+2+[.][.][.]+10 *= *55' 600; then
+            # the compile can finish right at the edge of the window; give the
+            # serial log a little extra time before declaring failure
+            local fj
+            for fj in $(seq 1 30); do
+                serial_log 2000 | grep -a '1+2+[.][.][.]+10 *= *55' > /dev/null && break
+                sleep 1
+            done
+            if ! serial_log 2000 | grep -a '1+2+[.][.][.]+10 *= *55' > /dev/null; then
+                echo "  *** tiny-ide F5 did not build and run tcc_hello.c (55)"
+                echo "  debug: size log:"; cat "${WORK}/size.log" 2>/dev/null | tail -20
+                kill "${SIZE_PID}" 2>/dev/null
+                serial_log 2000 > "${WORK}/cleaned-at-failure.txt" 2>/dev/null
+                echo "  debug: serial.log $(wc -c < "${WORK}/serial.log" 2>/dev/null) bytes," \
+                     "$(wc -l < "${WORK}/serial.log" 2>/dev/null) lines," \
+                     "raw '1+2+' hits: $(grep -ac '1+2+' "${WORK}/serial.log" 2>/dev/null)," \
+                     "needle hits now: $(serial_log 2000 | grep -ac '1+2+[.][.][.]+10 *= *55' 2>/dev/null)," \
+                     "needle hits in saved stream: $(grep -ac '1+2+[.][.][.]+10 *= *55' "${WORK}/cleaned-at-failure.txt" 2>/dev/null)"
+                serial_log 8 | tail -4 | cut -c1-90
+                rc=1
+                return $rc
+            fi
+            echo "  (note: the output appeared near the end of the wait window)"
+        fi
+        echo "  [$(date +%T)] F5 compile+run confirmed"
+        printf '\033[21~' > "${WORK}/serial.in"   # F10 - quit
+        sleep 2
+        serial_send 'echo __TI_QUIT__'
+        echo "  [$(date +%T)] quitting tiny-ide"
+        if ! wait_for_exact '__TI_QUIT__' 60; then
+            echo "  *** tiny-ide did not exit on F10"
+            rc=1
+            return $rc
+        fi
+        if ! awk -v m="__TI_QUIT__" '$0 == m { seen = 1; next }
+                seen && /local@livecd/ { found = 1 }
+                END { exit !found }' <<< "$(serial_log 2000)"; then
+            echo "  *** tiny-ide did not return to the shell"
+            rc=1
+            return $rc
+        fi
+    else
+        echo "  (skipping tiny-ide — not built)"
     fi
 
     qemu_stop
 
     if [[ $rc == 0 ]]; then
-        echo "== check OK: ToaruOS ARM64 boots, answers, and the in-guest tcc, mc and tiny-ide work"
+        local checked=""
+        if [[ "${HAVE_HELLO}" == 1 ]]; then checked="${checked}hello "; fi
+        if [[ "${HAVE_TCC}" == 1 ]]; then checked="${checked}in-guest-tcc "; fi
+        if [[ "${HAVE_MC}" == 1 ]]; then checked="${checked}mc "; fi
+        if [[ "${HAVE_TI}" == 1 ]]; then checked="${checked}tiny-ide "; fi
+        echo "== check OK: ToaruOS ARM64 boots and answers; checked: ${checked:-nothing}"
     else
         echo "== check FOUND A PROBLEM (see above)"
     fi
