@@ -83,6 +83,23 @@ if [[ ! -d $SRC ]]; then
 fi
 git -C "$SRC" rev-parse -q --verify HEAD > /dev/null || die "$SRC is not a git clone"
 
+# The patch is maintained against ONE pinned upstream commit; when upstream
+# moves on, tccelf.c changes (e.g. the static_link sort tweak of Nov 2026 or
+# the PT_GNU_STACK commit with its uninitialized `execstack` variable, which
+# segfaults tcc whenever no input object carries .note.GNU-stack — always the
+# case in the ToaruOS guest) make it refuse to apply or misbehave.
+# Checking out the pin makes every build bit-for-bit reproducible and turns
+# upstream drift into an explicit, searchable error.
+TCC_COMMIT=fc1fc50f7a5b3151a8932e9c2adb784140306db4
+if [[ $(git -C "$SRC" rev-parse HEAD) != "$TCC_COMMIT" ]]; then
+    echo "checking out the pinned TinyCC commit ${TCC_COMMIT:0:7} ..."
+    # a shallow clone of mob may not contain the pin yet -> deepen
+    git -C "$SRC" cat-file -e "$TCC_COMMIT^{commit}" 2> /dev/null \
+        || git -C "$SRC" fetch -q --unshallow origin \
+        || die "git fetch of the pinned TinyCC commit"
+    git -C "$SRC" checkout -qf --detach "$TCC_COMMIT" || die "checkout $TCC_COMMIT"
+fi
+
 # ---------------------------------------------------------------- 1. patch
 PATCH=$DIR/tcc/toaru/tcc-toaru.patch
 [[ -f $PATCH ]] || die "missing target patch: $PATCH"

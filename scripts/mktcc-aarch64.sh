@@ -49,6 +49,17 @@ if [[ ! -d $SRC ]]; then
 fi
 git -C "$SRC" rev-parse -q --verify HEAD > /dev/null || die "$SRC is not a git clone"
 
+# pin to the same upstream commit as mktcc.sh (the shared tcc-toaru.patch is
+# maintained against it; see mktcc.sh for the reasoning)
+TCC_COMMIT=fc1fc50f7a5b3151a8932e9c2adb784140306db4
+if [[ $(git -C "$SRC" rev-parse HEAD) != "$TCC_COMMIT" ]]; then
+    echo "checking out the pinned TinyCC commit ${TCC_COMMIT:0:7} ..."
+    git -C "$SRC" cat-file -e "$TCC_COMMIT^{commit}" 2> /dev/null \
+        || git -C "$SRC" fetch -q --unshallow origin \
+        || die "git fetch of the pinned TinyCC commit"
+    git -C "$SRC" checkout -qf --detach "$TCC_COMMIT" || die "checkout $TCC_COMMIT"
+fi
+
 # the ToaruOS patch must be applied (it is shared with the x86_64 mktcc.sh)
 if git -C "$SRC" diff --quiet -- tcc.h tccpp.c tccelf.c tccgen.c libtcc.c \
        x86_64-link.c arm64-link.c include/tccdefs.h; then
