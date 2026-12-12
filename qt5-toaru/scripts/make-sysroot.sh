@@ -29,8 +29,9 @@ mkdir -p "$SF/dyn"
 isoinfo -R -i "$ISO" -x /ramdisk.igz > "$TMP/r.igz" || { echo "cannot extract ramdisk.igz"; exit 1; }
 mkdir -p "$TMP/dynroot"
 gzip -dc "$TMP/r.igz" | tar xf - -C "$TMP/dynroot" \
-    lib/libc.so lib/ld.so lib/libm.so usr/lib/libgcc_s.so.1 2> /dev/null
+    lib usr/lib/libgcc_s.so.1 2> /dev/null
 cp "$TMP/dynroot/lib/libc.so" "$TMP/dynroot/lib/ld.so" "$TMP/dynroot/lib/libm.so" "$SF/dyn/"
+cp "$TMP/dynroot"/lib/libtoaru_*.so "$SF/dyn/" 2> /dev/null || true
 cp "$TMP/dynroot/usr/lib/libgcc_s.so.1" "$SF/dyn/" 2> /dev/null || true
 # -lpthread/-ldl/-lrt all resolve to libc.so on ToaruOS
 ln -sf libc.so "$SF/dyn/libpthread.so"

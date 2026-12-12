@@ -296,7 +296,7 @@ GUEST_EOF
 # _build/ramdisk.tgz and _build/kernel.mb for the ISO-less boot.
 echo "== building ramdisk ISO ..."
 BOOT_ISO="${BUILD_DIR}/custom.iso"
-"${REPO_ROOT}/mc-toaru/mkiso.sh" "${BOOT_ISO}" || die "mkiso.sh failed"
+NO_TUTORIAL=1 "${REPO_ROOT}/mc-toaru/mkiso.sh" "${BOOT_ISO}" || die "mkiso.sh failed"
 
 # ------------------------------------- 8) automatic check in a headless VM
 demo() {

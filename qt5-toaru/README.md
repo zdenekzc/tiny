@@ -178,6 +178,63 @@ The dynamic wrappers link applications at `0x40000000` with
 only `-lQt5Widgets -lQt5Gui -lQt5Core`; `libstdc++.so.6` and
 `libtoaru-compat.so` come through `DT_NEEDED`.
 
+## Yutani QPA plugin (visible windows, decorations)
+
+`qpa/toaru/` implements the `toaru` QPA platform: a real Yutani window with
+the ToaruOS client-side decoration library (`libtoaru_decorations.so`), so
+the title bar with the usual minimize/maximize/close buttons, the resize
+edges, title dragging and double-click maximize come from the desktop's
+fancy theme.
+
+```sh
+./qt5-toaru/scripts/build-qpa-toaru.sh       # -> _build/qt5-qpa-toaru/libqtoaru.so
+WITH_QTOARU=yes sh scripts/make-dyn-ramdisk.sh
+# as an application:
+QT_QPA_PLATFORM=toaru QT_QPA_FONTDIR=/extras/fonts ./app
+```
+
+Details:
+
+* The Yutani window backing buffer is the Qt backing store; the content area
+  is inset by `decor_get_bounds()` margins (fancy: 6 px left/right/bottom,
+  33 px title bar; tiled windows use the decorator's exposed-edge margins).
+* Windows are created lazily on the first `show()`: Qt creates two hidden
+  helper QWindows before the real one, and creating Yutani windows for those
+  used to leave stray decorated "Qt Application" windows.
+* Server-driven resize is handled with the full protocol:
+  `RESIZE_OFFER` -> `yutani_window_resize_accept` -> render decorations ->
+  Qt geometry change + synchronous repaint (`flushWindowSystemEvents`) ->
+  `yutani_window_resize_done`.  This paints the new buffer completely before
+  the compositor swaps to it.
+* Input: keyboard and mouse events are translated to
+  `QWindowSystemInterface` (including the ToaruOS keycodes from the Qt 4.4.3
+  cmfb backend); the Yutani socket is drained by a `QSocketNotifier` plus a
+  10 ms polling fallback.
+* `WM_THEME=fancy` is selected if unset; `QTOARU_DEBUG=1` logs Yutani
+  messages to `/dev/ttyS0`.
+
+Tested on a 1440x900 graphical ToaruOS session (`tests/window5`):
+
+* 800x600 and 1000x700 content windows (larger than 640x480) with decorated
+  title bar and buttons;
+* programmatic resize exercised the offer/accept/done path, programmatic
+  move repositioned the decorated window;
+* 30 screendumps during animated 800x600 <-> 1000x700 resizing and 20 during
+  a move: every frame contained the fully painted window, no blank/black
+  frames.
+
+Interactive mouse dragging in the QEMU guest could not be exercised on this
+host: QMP absolute pointer movement reaches the guest, but QEMU's button and
+key injection did not (a stock desktop icon did not react either).  The
+decoration hit-testing itself is the stock `libtoaru_decorations` code used
+by the desktop; `window5` supports `QTOARU_WARP=x,y` and `QTWIN_ANIM=1`
+for on-target testing when input injection is available.
+
+`tests/run-toaru.sh` now passes `NO_TUTORIAL=1` to `mc-toaru/mkiso.sh`, which
+creates `/home/local/.tutorial-shown` in the ramdisk so the welcome dialog
+does not cover the visible session (the tutorial was already disabled in the
+Qt test ramdisk).
+
 ## Building
 
 ```sh

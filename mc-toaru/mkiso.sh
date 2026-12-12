@@ -94,6 +94,12 @@ done < <(isoinfo -R -f -i "$ISO_IN")
 echo "== unpacking ramdisk.igz"
 bash -c 'gzip -dc "$1" | tar --same-owner -xf - -C "$2"' _ "$WORK/base/ramdisk.igz" "$WORK/ramdisk"
 
+# NO_TUTORIAL=1: do not show the "Welcome to ToaruOS!" dialog on the desktop
+# (tests/run-toaru.sh starts a visible VM and does not want it in the way).
+if [[ ${NO_TUTORIAL:-0} == 1 ]]; then
+    touch "$WORK/ramdisk/home/local/.tutorial-shown"
+fi
+
 # mc on PATH: a symlink to the payload binary in /extras (saves a 500 kB
 # copy; argv[0] is only used for the usage message).
 echo "== linking mc as /bin/mc"

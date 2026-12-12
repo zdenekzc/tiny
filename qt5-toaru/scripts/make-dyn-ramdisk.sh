@@ -32,6 +32,15 @@ mkdir -p "$STAGE/usr/lib/qt5/plugins/platforms"
 cp -a "$QTB"/lib/libQt5Core.so* "$QTB"/lib/libQt5Gui.so* "$QTB"/lib/libQt5Widgets.so* \
     "$STAGE/usr/lib/"
 cp -a "$QTB/plugins/platforms/libqminimal.so" "$STAGE/usr/lib/qt5/plugins/platforms/"
+case "${WITH_QTOARU:-auto}" in
+    0|no) ;;
+    *) QPA=${QPA:-$ROOT/_build/qt5-qpa-toaru/libqtoaru.so}
+       if [ -f "$QPA" ]; then
+           cp -a "$QPA" "$STAGE/usr/lib/qt5/plugins/platforms/"
+       elif [ "${WITH_QTOARU:-auto}" = yes ]; then
+           echo "missing $QPA (run scripts/build-qpa-toaru.sh)"; exit 1
+       fi ;;
+esac
 cp -L "$TC/x86_64-pc-toaru/lib/libstdc++.so.6.0.28" "$STAGE/usr/lib/"
 ln -sf libstdc++.so.6.0.28 "$STAGE/usr/lib/libstdc++.so.6"
 ln -sf libstdc++.so.6 "$STAGE/usr/lib/libstdc++.so"
@@ -53,6 +62,19 @@ if [ -d "$PAYLOAD" ]; then
     echo "== copying payload $PAYLOAD into /extras"
     mkdir -p "$TMP/root/extras"
     cp -a "$PAYLOAD"/. "$TMP/root/extras/"
+fi
+if [ -n "${AUTOSTART:-}" ]; then
+    echo "== autostarting $AUTOSTART in the graphical session"
+    YUTANIRC="$TMP/root/home/local/.yutanirc"
+    [ -f "$YUTANIRC" ] || { echo "missing $YUTANIRC"; exit 1; }
+    touch "$TMP/root/home/local/.tutorial-shown"
+    EXTRA_ENV=""
+    [ -n "${AUTOSTART_ANIM:-}" ] && EXTRA_ENV="$EXTRA_ENV\nexport QTWIN_ANIM=1"
+    [ -n "${AUTOSTART_STATIC:-}" ] && EXTRA_ENV="$EXTRA_ENV\nexport QTWIN_STATIC=1"
+    [ -n "${AUTOSTART_DEBUG:-}" ] && EXTRA_ENV="$EXTRA_ENV\nexport QTOARU_DEBUG=1"
+    [ -n "${AUTOSTART_WARP:-}" ] && EXTRA_ENV="$EXTRA_ENV\nexport QTOARU_WARP=$AUTOSTART_WARP"
+    [ -n "${AUTOSTART_SELFTEST:-}" ] && EXTRA_ENV="$EXTRA_ENV\nexport QTOARU_SELFTEST=1"
+    sed -i "s|^exec panel|export QT_QPA_PLATFORM=toaru\nexport QT_QPA_FONTDIR=/extras/fonts$EXTRA_ENV\n$AUTOSTART \&\nexec panel|" "$YUTANIRC"
 fi
 # same packing as mc-toaru/mkiso.sh: top-level names without a "./" prefix
 bash -c 'cd "$1" && find . -mindepth 1 -maxdepth 1 -printf "%P\0" \
