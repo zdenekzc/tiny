@@ -12,6 +12,7 @@ _tmp/
 .DS_Store
 nuklear-ide/nuklear-ide.bin
 tiny-ide/tiny-ide.bin
+qedit/qedit.bin
 
 
 # python bytecode
