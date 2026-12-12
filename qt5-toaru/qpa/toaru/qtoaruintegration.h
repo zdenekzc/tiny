@@ -54,6 +54,7 @@ public:
     QPlatformBackingStore *createPlatformBackingStore(QWindow *window) const override;
     QPlatformFontDatabase *fontDatabase() const override;
     QAbstractEventDispatcher *createEventDispatcher() const override;
+    void initialize() override;
 
     yutani_t *server() const { return m_server; }
     void setTopHeight(int top) { m_topHeight = top; }

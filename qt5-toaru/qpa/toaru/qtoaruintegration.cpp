@@ -93,8 +93,17 @@ QToaruIntegration::QToaruIntegration(const QStringList &parameters)
 
     m_fontDatabase = new QBasicFontDatabase;
 
-    int fd = fileno(m_server->sock);
+    int fd = m_server ? fileno(m_server->sock) : -1;
     qlog("yutani fd=%d", fd);
+}
+
+/* Qt 5.6: tasks that need the event dispatcher - socket notifiers and timers -
+   must not be set up in the constructor: the application event dispatcher is
+   installed only after the platform integration is created (qguiapplication.cpp,
+   createEventDispatcher).  They belong in initialize(). */
+void QToaruIntegration::initialize()
+{
+    int fd = m_server ? fileno(m_server->sock) : -1;
     if (fd >= 0) {
         m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read);
         QObject::connect(m_notifier, &QSocketNotifier::activated, m_notifier,
