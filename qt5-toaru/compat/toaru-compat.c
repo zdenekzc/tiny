@@ -372,3 +372,8 @@ int fdatasync (int fd) { (void) fd; return 0; }
 #include <sys/statvfs.h>
 int statvfs (const char * path, struct statvfs * buf) { (void) path; (void) buf; errno = ENOSYS; return -1; }
 int fstatvfs (int fd, struct statvfs * buf) { (void) fd; (void) buf; errno = ENOSYS; return -1; }
+
+/* gcc_local's libstdc++.so.6 does not export __cxa_call_terminate (static
+   libstdc++.a has it in eh_call.o).  Qt objects carry cleanup regions that
+   reference it, but Qt is built with -fno-exceptions, so it is never called. */
+void __cxa_call_terminate (void * exc) { (void) exc; abort (); }

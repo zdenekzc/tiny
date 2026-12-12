@@ -7,11 +7,14 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
-#include <QtPlugin>
 #include <cstdio>
 
-// static Qt5 needs the platform plugin imported explicitly
+// Static Qt5 needs the platform plugin imported explicitly; a shared build
+// loads plugins/platforms/libqminimal.so through QPA at run time.
+#ifdef QT_STATIC
+#include <QtPlugin>
 Q_IMPORT_PLUGIN(QMinimalIntegrationPlugin)
+#endif
 
 int main(int argc, char **argv)
 {
@@ -22,7 +25,13 @@ int main(int argc, char **argv)
 
     fprintf(stderr, "[1] before QApplication\n"); fflush(stderr);
     QApplication app(argc, argv);
-    fprintf(stderr, "[2] after QApplication\n"); fflush(stderr);
+    fprintf(stderr, "[2] after QApplication platform=%s\n",
+            qPrintable(QGuiApplication::platformName())); fflush(stderr);
+
+    {
+        QFontDatabase fdb;
+        fprintf(stderr, "[2a] font families=%d\n", fdb.families().size()); fflush(stderr);
+    }
 
     QWidget window;
     QVBoxLayout *layout = new QVBoxLayout(&window);

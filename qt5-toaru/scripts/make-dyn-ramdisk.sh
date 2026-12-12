@@ -1,0 +1,61 @@
+#!/bin/bash
+# make-dyn-ramdisk.sh - stage the shared Qt into a ToaruOS ramdisk at
+# /usr/lib (libraries), /usr/lib/qt5/plugins/platforms (QPA plugin) and
+# /extras (test programs + fonts), so a plain dynamic Qt application can
+# start with no LD_LIBRARY_PATH at all.
+#
+#   sh scripts/make-dyn-ramdisk.sh
+#   INITRD=_build/qt5-dyn-ramdisk.tgz HEADLESS=1 ./scripts/toaru-vm.sh start
+#
+# Uses the stock ISO's ramdisk as the base; ownership is preserved through
+# fakeroot (as mc-toaru/mkiso.sh does).
+set -e
+if [ -z "${MK_DYN_FR:-}" ] && command -v fakeroot > /dev/null 2>&1; then
+    exec fakeroot -- env MK_DYN_FR=1 bash "$0" "$@"
+fi
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+ISO=${TOARU_ISO:-$ROOT/_import/download/image.iso}
+QTB=${QTB:-$ROOT/_build/qt5-build-shared}
+SF=${TOARU_SYSROOT:-$ROOT/_build/qt5-sysroot}
+TC=${TOARU_GCC_LOCAL:-/abc/tiny/_library/gcc_local}
+STAGE=${STAGE:-$ROOT/_build/qt5-stage}
+PAYLOAD=${PAYLOAD:-$ROOT/_build/qt5-dyn-payload}
+OUT=${OUT:-$ROOT/_build/qt5-dyn-ramdisk.tgz}
+
+[ -f "$ISO" ] || { echo "missing ISO: $ISO"; exit 1; }
+[ -e "$QTB/lib/libQt5Core.so" ] || { echo "missing shared Qt (run scripts/build-qt5-shared.sh)"; exit 1; }
+
+echo "== staging Qt into $STAGE/usr"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/usr/lib/qt5/plugins/platforms"
+cp -a "$QTB"/lib/libQt5Core.so* "$QTB"/lib/libQt5Gui.so* "$QTB"/lib/libQt5Widgets.so* \
+    "$STAGE/usr/lib/"
+cp -a "$QTB/plugins/platforms/libqminimal.so" "$STAGE/usr/lib/qt5/plugins/platforms/"
+cp -L "$TC/x86_64-pc-toaru/lib/libstdc++.so.6.0.28" "$STAGE/usr/lib/"
+ln -sf libstdc++.so.6.0.28 "$STAGE/usr/lib/libstdc++.so.6"
+ln -sf libstdc++.so.6 "$STAGE/usr/lib/libstdc++.so"
+cp "$SF/dyn/libtoaru-compat.so" "$STAGE/usr/lib/"
+# Qt links -lpthread/-ldl/-lrt; on ToaruOS they all live in libc.so
+ln -sf /lib/libc.so "$STAGE/usr/lib/libpthread.so"
+ln -sf /lib/libc.so "$STAGE/usr/lib/libdl.so"
+ln -sf /lib/libc.so "$STAGE/usr/lib/librt.so"
+chmod -R a+rX "$STAGE/usr"
+
+echo "== repacking the stock ramdisk with /usr/lib"
+TMP=$(mktemp -d "$ROOT/_tmp/dynrd.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+isoinfo -R -i "$ISO" -x /ramdisk.igz > "$TMP/r.igz" || { echo "cannot extract ramdisk.igz"; exit 1; }
+mkdir -p "$TMP/root"
+gzip -dc "$TMP/r.igz" | tar --same-owner -xf - -C "$TMP/root"
+cp -a "$STAGE/usr/lib/." "$TMP/root/usr/lib/"
+if [ -d "$PAYLOAD" ]; then
+    echo "== copying payload $PAYLOAD into /extras"
+    mkdir -p "$TMP/root/extras"
+    cp -a "$PAYLOAD"/. "$TMP/root/extras/"
+fi
+# same packing as mc-toaru/mkiso.sh: top-level names without a "./" prefix
+bash -c 'cd "$1" && find . -mindepth 1 -maxdepth 1 -printf "%P\0" \
+     | tar --null --numeric-owner -cf - -T -' _ "$TMP/root" | gzip -9 -n > "$OUT"
+echo "ramdisk: $OUT"
+echo "boot: INITRD=$OUT HEADLESS=1 $ROOT/scripts/toaru-vm.sh start"

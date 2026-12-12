@@ -1,0 +1,29 @@
+--- a/src/3rdparty/harfbuzz-ng/src/hb-private.hh
+--- b/src/3rdparty/harfbuzz-ng/src/hb-private.hh
+@@ -41,6 +41,7 @@
+ #endif
+ 
+ #include <stdlib.h>
++#include <algorithm>
+ #include <stddef.h>
+ #include <string.h>
+ #include <assert.h>
+@@ -446,12 +447,16 @@
+ 
+   inline void qsort (void)
+   {
+-    ::qsort (array, len, sizeof (Type), (hb_compare_func_t) Type::cmp);
++    /* ToaruOS: libc.so's qsort hands the comparator a copy of the pivot and
++       loops on HarfBuzz's address-tie-breaking compare; use the STL sort. */
++    std::sort (array, array + len,
++               [] (const Type &a, const Type &b) { return Type::cmp (&a, &b) < 0; });
+   }
+ 
+   inline void qsort (unsigned int start, unsigned int end)
+   {
+-    ::qsort (array + start, end - start, sizeof (Type), (hb_compare_func_t) Type::cmp);
++    std::sort (array + start, array + end,
++               [] (const Type &a, const Type &b) { return Type::cmp (&a, &b) < 0; });
+   }
+ 
+   template <typename T>

@@ -1,0 +1,60 @@
+#!/bin/sh
+# toaru-gcc-dyn - C counterpart of toaru-gxx-dyn: host gcc, dynamic ToaruOS
+# executable at 0x40000000, or shared library with -shared.
+set -u
+
+TC=${TOARU_GCC_LOCAL:-/abc/tiny/_library/gcc_local}
+SF=${TOARU_SYSROOT:?set TOARU_SYSROOT to the flat ToaruOS sysroot}
+ELFPAD=${TOARU_ELFPAD:-/abc/tiny/scripts/toaru-elfpad.py}
+CXXVER=${TOARU_CXXVER:-10.3.0}
+CLIB=$TC/lib/gcc/x86_64-pc-toaru/$CXXVER
+RT=$TC/x86_64-pc-toaru/lib
+HOSTINC=${TOARU_HOSTINC:-$(gcc -print-file-name=include)}
+DYN=$SF/dyn
+
+FLAGS="-nostdinc -isystem $SF/include -isystem $HOSTINC \
+ -fno-stack-protector -mno-red-zone -mtls-dialect=gnu \
+ -U__linux__ -U__linux -Ulinux -D__toaru__=1 -D__unix__=1 \
+ -Dffs=__builtin_ffs -Dffsl=__builtin_ffsl -Dffsll=__builtin_ffsll"
+
+if [ $# -eq 1 ]; then
+    case "$1" in
+        --version|-dumpversion|-dumpmachine|-dumpfullversion|--help|-v)
+            exec gcc "$@" ;;
+    esac
+fi
+case "$1" in
+    -print-*|-dumpspecs) exec gcc "$@" ;;
+esac
+
+for a in "$@"; do
+    case "$a" in
+        -c|-E|-S|-fsyntax-only|-M|-MM) exec gcc $FLAGS -std=gnu11 "$@" ;;
+    esac
+done
+
+out=""
+prev=""
+shared=0
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then out="$a"; fi
+    if [ "$a" = "-shared" ]; then shared=1; fi
+    prev="$a"
+done
+
+if [ "$shared" = 1 ]; then
+    gcc $FLAGS -nostdlib -shared -Wl,--hash-style=sysv -L"$DYN" \
+        "$SF/crti.o" "$CLIB/crtbegin.o" "$@" \
+        "$DYN/libtoaru-compat.so" -lgcc_s -lc -lm \
+        "$CLIB/crtend.o" "$SF/crtn.o" || exit 1
+else
+    gcc $FLAGS -nostdlib -no-pie -Wl,--hash-style=sysv \
+        -Wl,--dynamic-linker=/lib/ld.so -Wl,-Ttext-segment=0x40000000 \
+        -Wl,--export-dynamic -L"$DYN" \
+        "$SF/crt0.o" "$SF/crti.o" "$CLIB/crtbegin.o" "$@" \
+        "$SF/libtoaru-compat.a" "$SF/qsort.o" -lgcc_s -lc -lm \
+        "$CLIB/crtend.o" "$SF/crtn.o" || exit 1
+    if [ -n "$out" ] && [ -f "$out" ]; then
+        python3 -I "$ELFPAD" "$out" "$out" || exit 1
+    fi
+fi

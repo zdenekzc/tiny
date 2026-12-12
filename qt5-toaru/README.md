@@ -5,14 +5,17 @@ ToaruOS 2.3.2 with the **host gcc/g++** (x86_64 Linux), in the same spirit as
 [`scripts/gcc-toaru.sh`](../scripts/gcc-toaru.sh): no cross compiler driver is
 used.  The method follows the Qt 4.4.3 port in `/abc/boef/toaru-qt`.
 
-The build is static: **QtCore, QtGui and QtWidgets**, with the `minimal` QPA
-platform plugin and the bundled FreeType/HarfBuzz/PCRE/zlib/libpng.  X11, EGL,
-fbdev, D-Bus, OpenGL, CUPS and the Linux-only kernel interfaces
-(futex/inotify/eventfd) are disabled.
+Two builds are supported: **QtCore, QtGui and QtWidgets** as static archives
+(`libQt5*.a`) or as shared libraries (`libQt5*.so.5`) installed into
+`/usr/lib`, with the `minimal` QPA platform plugin and the bundled
+FreeType/HarfBuzz/PCRE/zlib/libpng.  X11, EGL, fbdev, D-Bus, OpenGL, CUPS and
+the Linux-only kernel interfaces (futex/inotify/eventfd) are disabled.
 
 ## Status
 
-Verified in ToaruOS 2.3.2 (headless QEMU, serial console):
+Verified in ToaruOS 2.3.2 (headless QEMU, serial console).
+
+Static build:
 
 * `tests/core5` — QString/QStringList/QFile/qDebug, `QTimer`, event loop:
   `hello from "Qt_5.6.3_for_ToaruOS" sh: true pid: 74`.
@@ -21,14 +24,25 @@ Verified in ToaruOS 2.3.2 (headless QEMU, serial console):
   `window.show()`, timer-driven quit:
   `platform: "minimal" fonts: 1 size: QSize(480, 200)`.
 
+Shared build (libraries from `/usr/lib`, plugin from
+`/usr/lib/qt5/plugins`, no `LD_LIBRARY_PATH`):
+
+* the same three tests, plus `tests/gui1` (empty widget) and `tests/gui2`
+  (plain child / `QLabel` text / `QPushButton`) — all finish their event
+  loop, text rendering included.
+
 The produced libraries:
 
 ```
-_build/qt5-build/lib/libQt5Core.a
+_build/qt5-build/lib/libQt5Core.a            # static
 _build/qt5-build/lib/libQt5Gui.a
 _build/qt5-build/lib/libQt5Widgets.a
-_build/qt5-build/lib/libQt5PlatformSupport.a
 _build/qt5-build/plugins/platforms/libqminimal.a
+
+_build/qt5-build-shared/lib/libQt5Core.so.5.6.3   # shared
+_build/qt5-build-shared/lib/libQt5Gui.so.5.6.3
+_build/qt5-build-shared/lib/libQt5Widgets.so.5.6.3
+_build/qt5-build-shared/plugins/platforms/libqminimal.so
 ```
 
 ## How the build works
@@ -100,12 +114,76 @@ the Qt 5 sources need but ToaruOS does not ship (`sys/mman.h` flags,
   Network/Sql/Xml/Test/Concurrent/PrintSupport).
 * `patches/generic.no-tuiotouch.patch` — the TUIO touch plugin needs
   QtNetwork, which is not built.
+* `patches/qlogging.no-thread-local.patch` — ToaruOS `ld.so` does not
+  allocate TLS for shared objects correctly; qlogging's `thread_local` flag
+  becomes a plain `static bool` (the event loop is single-threaded for
+  logging purposes here).
+* `patches/harfbuzz-ng.qsort-std.patch` — bundled HarfBuzz-ng calls
+  `::qsort`; in a shared Qt that resolves to the broken ToaruOS libc qsort
+  (pivot copy → endless loop on HarfBuzz's compare).  The patch uses
+  `std::sort` instead.
+
+## Shared build (variant B)
+
+Shared Qt pays off when several applications use it: the code in
+`libQt5Core/Gui/Widgets.so` is mapped once and, unlike the static build, the
+QPA plugin is a real `.so` loaded through `dlopen`.
+
+```sh
+./qt5-toaru/scripts/make-sysroot.sh          # also extracts libc.so/ld.so
+./qt5-toaru/scripts/build-qt5-shared.sh      # configure -shared + make
+./qt5-toaru/scripts/build-tests-shared.sh    # tests/ against the .so files
+./qt5-toaru/scripts/make-dyn-ramdisk.sh      # stage into a ToaruOS ramdisk
+```
+
+The shared build uses `hybrid/toaru-gcc-dyn` / `toaru-gxx-dyn` and the
+`linux-toaru-g++-dyn` mkspec.  `make-dyn-ramdisk.sh` installs:
+
+```
+/usr/lib/libQt5Core.so.5.6.3 (+ .so.5/.so symlinks)
+/usr/lib/libQt5Gui.so.5.6.3
+/usr/lib/libQt5Widgets.so.5.6.3
+/usr/lib/libstdc++.so.6.0.28      (from gcc_local)
+/usr/lib/libtoaru-compat.so       (pthread/mmap/select/qsort shims)
+/usr/lib/libpthread.so -> /lib/libc.so
+/usr/lib/qt5/plugins/platforms/libqminimal.so
+```
+
+Qt is configured with `-prefix /usr -libdir /usr/lib
+-plugindir /usr/lib/qt5/plugins`, so `QLibraryInfo` finds the plugin without
+`QT_PLUGIN_PATH`; the ISO-like ramdisk is produced with the stock ramdisk as
+the base (ownership preserved via fakeroot, same packing as
+`mc-toaru/mkiso.sh`).
+
+ToaruOS 2.3.2 `ld.so` constraints handled by the port:
+
+* **SysV `DT_HASH` only** (the host `ld` defaults to `GNU_HASH`) — the dyn
+  wrappers link everything with `-Wl,--hash-style=sysv`.
+* **No `DT_RPATH`/`DT_RUNPATH`** — install into `/usr/lib` (or set
+  `LD_LIBRARY_PATH`, which then has to include `/lib:/usr/lib`).
+* **No symbol versioning** — harmless here: the libraries carry `VERDEF` but
+  no `VERNEED`.
+* **TLS is incomplete** — `global-dynamic` TLS relocations print
+  `tls entry is unallocated?`; with `-ftls-model=initial-exec` the storage is
+  allocated but a non-zero initializer is not copied.  Qt 5.6 itself only had
+  the qlogging `thread_local` (patched out); libstdc++.so has one zero-init
+  TLS slot (`std::call_once`) that Qt does not use.
+* **qsort from `libc.so` is broken** (comparator gets a copy of the pivot).
+  `libtoaru-compat.so` provides a safe `qsort`, and HarfBuzz is patched to
+  use `std::sort`.
+
+The dynamic wrappers link applications at `0x40000000` with
+`PT_INTERP=/lib/ld.so` (the loader itself sits at `0x3F000000`), while
+`libQt5*.so` are ordinary `ET_DYN` objects.  A shared-Qt application links
+only `-lQt5Widgets -lQt5Gui -lQt5Core`; `libstdc++.so.6` and
+`libtoaru-compat.so` come through `DT_NEEDED`.
 
 ## Building
 
 ```sh
 ./qt5-toaru/scripts/make-sysroot.sh     # ISO -> _build/qt5-sysroot + compat
-./qt5-toaru/scripts/build-qt5.sh        # extract+configure+make (shadow build)
+./qt5-toaru/scripts/build-qt5.sh        # static: extract+configure+make
+./qt5-toaru/scripts/build-qt5-shared.sh # shared (see above)
 ```
 
 `build-qt5.sh` extracts `qtbase` from `_import/` if needed.  Useful
@@ -119,12 +197,17 @@ C++ standard is pinned to C++11 because the target libstdc++ is 10.3.0.
 ## Building and running the tests
 
 ```sh
-./qt5-toaru/scripts/build-tests.sh      # core5, widgets5 (+ TEST=gui0 ...)
+./qt5-toaru/scripts/build-tests.sh          # static: core5, widgets5 (+ TEST=gui0 ...)
+./qt5-toaru/scripts/build-tests-shared.sh   # shared: core5, widgets5
 ```
 
 The tests are ordinary qmake projects (`tests/*.pro`) built with
-`$QTB/bin/qmake -spec .../mkspecs/linux-toaru-g++`; `toaru-gxx` supplies the
-crt, libc, libstdc++ and the ELF padding.
+`$QTB/bin/qmake -spec .../mkspecs/linux-toaru-g++` (static) or
+`linux-toaru-g++-dyn` (shared); the wrappers supply the crt, libc,
+libstdc++ and the ELF padding.  `tests/gui1` (empty window) and `tests/gui2`
+(child widget / label / button) are painting bisection helpers.
+`make-dyn-ramdisk.sh` copies `_build/qt5-dyn-payload` (test binaries +
+`fonts/DejaVuSans.ttf`) into `/extras`.
 
 A static Qt application must import the platform plugin (qmake's static
 plugin scan also does this for a qmake project):
@@ -152,3 +235,9 @@ QT_QPA_FONTDIR=/extras/fonts        # TTFs, if you want text
 * `QString::fromStdWString`/`toStdWString` are compiled out because the
   prebuilt target libstdc++ lacks wchar_t support.
 * OpenGL, D-Bus, accessibility, ICU, FontConfig and CUPS are disabled.
+* Shared-build caveats: logging's grab flag is process-global (the patched
+  qlogging), and TLS variables with non-zero initializers are unreliable;
+  code that needs `thread_local` should use `QThreadStorage` (pthread keys)
+  instead.  Every `DT_NEEDED` name must exist in `/usr/lib` (or
+  `/lib`): `libQt5Core.so.5`, `libstdc++.so.6`, `libtoaru-compat.so`, plus
+  the `/lib/libc.so` aliases for `libpthread.so`/`libdl.so`/`librt.so`.

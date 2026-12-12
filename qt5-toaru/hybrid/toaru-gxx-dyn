@@ -1,0 +1,73 @@
+#!/bin/sh
+# toaru-gxx-dyn - C++ for ToaruOS with the HOST g++, producing either
+#   * a DYNAMIC ToaruOS executable (ET_EXEC at 0x40000000, PT_INTERP
+#     /lib/ld.so), or
+#   * a shared library (-shared, ET_DYN) for use by such executables.
+#
+# The host g++ compiles; the target C++ headers/runtime (libstdc++.so.6,
+# libgcc_s) come from gcc_local and the ToaruOS libc/ld.so from the sysroot.
+# ToaruOS ld.so needs SysV DT_HASH (host ld emits GNU_HASH by default), so
+# every link adds -Wl,--hash-style=sysv.
+set -u
+
+TC=${TOARU_GCC_LOCAL:-/abc/tiny/_library/gcc_local}
+SF=${TOARU_SYSROOT:?set TOARU_SYSROOT to the flat ToaruOS sysroot}
+ELFPAD=${TOARU_ELFPAD:-/abc/tiny/scripts/toaru-elfpad.py}
+CXXVER=${TOARU_CXXVER:-10.3.0}
+CXXINC=$TC/x86_64-pc-toaru/include/c++/$CXXVER
+CXXTGT=$CXXINC/x86_64-pc-toaru
+CLIB=$TC/lib/gcc/x86_64-pc-toaru/$CXXVER
+RT=$TC/x86_64-pc-toaru/lib
+HOSTINC=${TOARU_HOSTINC:-$(gcc -print-file-name=include)}
+DYN=$SF/dyn
+
+FLAGS="-nostdinc -isystem $CXXINC -isystem $CXXTGT -isystem $SF/include -isystem $HOSTINC \
+ -fno-stack-protector -mno-red-zone -mtls-dialect=gnu \
+ -U__linux__ -U__linux -Ulinux -D__toaru__=1 -D__unix__=1 \
+ -Dffs=__builtin_ffs -Dffsl=__builtin_ffsl -Dffsll=__builtin_ffsll"
+
+if [ $# -eq 1 ]; then
+    case "$1" in
+        --version|-dumpversion|-dumpmachine|-dumpfullversion|--help|-v)
+            exec g++ "$@" ;;
+    esac
+fi
+case "$1" in
+    -print-*|-dumpspecs) exec g++ "$@" ;;
+esac
+
+for a in "$@"; do
+    case "$a" in
+        -c|-E|-S|-fsyntax-only|-M|-MM) exec g++ $FLAGS -std=gnu++11 -w "$@" ;;
+    esac
+done
+
+out=""
+prev=""
+shared=0
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then out="$a"; fi
+    if [ "$a" = "-shared" ]; then shared=1; fi
+    prev="$a"
+done
+
+if [ "$shared" = 1 ]; then
+    # shared library: no crt0, no fixed address, no elfpad
+    g++ $FLAGS -nostdlib -shared -Wl,--hash-style=sysv \
+        -L"$DYN" -L"$RT" \
+        "$SF/crti.o" "$CLIB/crtbeginS.o" "$@" \
+        "$DYN/libtoaru-compat.so" -lstdc++ -lgcc_s -lc -lm \
+        "$CLIB/crtendS.o" "$SF/crtn.o" || exit 1
+else
+    # dynamic executable at 0x40000000 (ld.so lives at 0x3F000000)
+    g++ $FLAGS -nostdlib -no-pie -Wl,--hash-style=sysv \
+        -Wl,--dynamic-linker=/lib/ld.so -Wl,-Ttext-segment=0x40000000 \
+        -Wl,--export-dynamic -L"$DYN" -L"$RT" \
+        "$SF/crt0.o" "$SF/crti.o" "$CLIB/crtbegin.o" "$@" \
+        "$SF/libtoaru-compat.a" "$SF/qsort.o" \
+        -lstdc++ -lgcc_s -lc -lm \
+        "$CLIB/crtend.o" "$SF/crtn.o" || exit 1
+    if [ -n "$out" ] && [ -f "$out" ]; then
+        python3 -I "$ELFPAD" "$out" "$out" || exit 1
+    fi
+fi

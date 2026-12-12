@@ -26,6 +26,19 @@ ln -sf libc.a "$SF/libm.a"
 ln -sf libc.a "$SF/libpthread.a"
 ln -sf libc.a "$SF/libdl.a"
 ln -sf libc.a "$SF/librt.a"
+
+# shared compat for dynamic Qt libraries: QtCore needs pthread_key_create,
+# pthread_once, select, mmap, ... which ToaruOS libc.so does not export.
+mkdir -p "$SF/dyn"
+"$CC" -O2 -w -fPIC -c "$HERE/compat/toaru-compat.c" -o "$SF/dyn/toaru-compat-dyn.o"
+# Qt libraries resolve qsort against their NEEDED list; libtoaru-compat.so is
+# listed before libc.so, so this safe qsort (the ToaruOS one passes a copy of
+# the pivot to the comparator and loops on Qt's address-tie-breaking compare)
+# is what Qt's internal qSort gets.
+"$CC" -O2 -w -fPIC -c "$HERE/compat/toaru-qsort.c" -o "$SF/dyn/qsort-dyn.o"
+gcc -nostdlib -shared -Wl,--hash-style=sysv -Wl,-soname,libtoaru-compat.so \
+    -Wl,--no-undefined -L"$SF/dyn" "$SF/dyn/toaru-compat-dyn.o" "$SF/dyn/qsort-dyn.o" -lc \
+    -o "$SF/dyn/libtoaru-compat.so" || { echo "libtoaru-compat.so link failed"; exit 1; }
 # libstdc++ was built for an older ToaruOS libc and carries stubs for the
 # missing float/long-double math functions.  Some of them (ceilf, floorf) now
 # exist in libc too, which makes the final link fail with multiple definitions.

@@ -1,0 +1,11 @@
+--- a/src/corelib/global/qlogging.cpp
+--- b/src/corelib/global/qlogging.cpp
+@@ -1572,7 +1572,7 @@
+ 
+ #if defined(Q_COMPILER_THREAD_LOCAL)
+ 
+-static thread_local bool msgHandlerGrabbed = false;
++static bool msgHandlerGrabbed = false; /* ToaruOS: ld.so TLS is incomplete */
+ 
+ static bool grabMessageHandler()
+ {
