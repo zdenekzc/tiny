@@ -1,0 +1,23 @@
+--- a/src/plugins/platforms/minimal/qminimalintegration.cpp
+--- b/src/plugins/platforms/minimal/qminimalintegration.cpp
+@@ -42,6 +42,9 @@
+ #include <QtPlatformSupport/private/qbasicfontdatabase_p.h>
+ #elif defined(QT_NO_FONTCONFIG)
+ #include <qpa/qplatformfontdatabase.h>
++// ToaruOS port: no FontConfig, but the bundled FreeType engine is available,
++// so use the basic font database to load TTFs from QT_QPA_FONTDIR.
++#include <QtPlatformSupport/private/qbasicfontdatabase_p.h>
+ #else
+ #include <QtPlatformSupport/private/qgenericunixfontdatabase_p.h>
+ #endif
+@@ -116,7 +119,9 @@
+         if (!m_fontDatabase)
+             m_fontDatabase = new QGenericUnixFontDatabase;
+ #else
+-        return QPlatformIntegration::fontDatabase();
++        if (!m_fontDatabase)
++            m_fontDatabase = new QBasicFontDatabase;
++        return m_fontDatabase;
+ #endif
+     }
+     if (!m_fontDatabase)

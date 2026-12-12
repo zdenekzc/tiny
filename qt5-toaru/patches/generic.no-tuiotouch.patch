@@ -1,0 +1,13 @@
+--- a/src/plugins/generic/generic.pro
+--- b/src/plugins/generic/generic.pro
+@@ -10,9 +10,7 @@
+     SUBDIRS += tslib
+ }
+ 
+-!contains(QT_DISABLED_FEATURES, udpsocket) {
+-    SUBDIRS += tuiotouch
+-}
++# ToaruOS port: tuiotouch needs QtNetwork, which is not built here
+ 
+ contains(QT_CONFIG, libinput) {
+     SUBDIRS += libinput

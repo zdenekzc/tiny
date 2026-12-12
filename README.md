@@ -17,6 +17,8 @@ individual projects keep their own upstreams:
 - **[Tiny IDE](tiny-ide/)** — a small ncurses IDE for Linux with the same
   project-tree/editor/build core and a mini-commander-style interface, ported
   to ToaruOS over the shared curses shim.
+- **[Qt 5.6.3](qt5-toaru/)** — QtCore/QtGui/QtWidgets built for ToaruOS with
+  the host gcc/g++ (static, minimal QPA; no cross compiler driver).
 
 One command downloads, builds and runs **ToaruOS 2.3.2** in QEMU with all of
 the above.

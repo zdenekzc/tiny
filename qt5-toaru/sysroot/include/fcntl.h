@@ -1,0 +1,73 @@
+#pragma once
+
+#include <_cheader.h>
+#include <sys/types.h>
+
+_Begin_C_Header
+
+#define O_RDONLY     0x0000
+#define O_WRONLY     0x0001
+#define O_RDWR       0x0002
+#define O_APPEND     0x0008
+#define O_CREAT      0x0200
+#define O_TRUNC      0x0400
+#define O_EXCL       0x0800
+#define O_NOFOLLOW   0x1000
+#define O_PATH       0x2000
+#define O_NONBLOCK   0x4000
+#define O_DIRECTORY  0x8000
+#define O_CLOEXEC   0x10000
+#define O_CLOFORK   0x20000
+
+#define O_ACCMODE   (O_WRONLY | O_RDWR)
+
+#define F_GETFD 1
+#define F_SETFD 2
+
+#define F_GETFL 3
+#define F_SETFL 4
+
+/* ToaruOS compat: dnotify constants (Qt sources compile; fcntl returns -1) */
+#define F_SETSIG 100
+#define F_NOTIFY 101
+#define DN_ACCESS    0x00000001
+#define DN_MODIFY    0x00000002
+#define DN_CREATE    0x00000004
+#define DN_DELETE    0x00000008
+#define DN_RENAME    0x00000010
+#define DN_ATTRIB    0x00000020
+#define DN_MULTISHOT 0x80000000
+
+#define F_DUPFD 10
+#define F_DUPFD_CLOEXEC 11
+#define F_DUPFD_CLOFORK 12
+
+/* Advisory locks are not currently supported;
+ * these definitions are stubs. */
+#define F_GETLK  5
+#define F_SETLK  6
+#define F_SETLKW 7
+
+#define F_RDLCK  0
+#define F_WRLCK  1
+#define F_UNLCK  2
+
+struct flock {
+	short l_type;
+	short l_whence;
+	off_t l_start;
+	off_t l_len;
+	pid_t l_pid;
+};
+
+#define FD_CLOEXEC (1 << 0)
+#define FD_CLOFORK (1 << 1)
+
+#ifndef __kernel__
+extern int open (const char *, int, ...);
+extern int chmod(const char *path, mode_t mode);
+extern int fchmod(int fd, mode_t mode);
+extern int fcntl(int fd, int cmd, ...);
+#endif
+
+_End_C_Header

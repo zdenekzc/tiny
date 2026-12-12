@@ -1,0 +1,62 @@
+#!/bin/sh
+# toaru-gcc - C compiler for ToaruOS built around the HOST gcc (x86_64 Linux).
+#
+# The host gcc does the compiling; the ToaruOS headers and libc come from the
+# flat sysroot, and the little C++ runtime a Qt build needs (crtbegin/crtend,
+# libgcc) comes from the cross gcc_local tree.  The gcc_local *driver* is never
+# used - only its target runtime archives.
+#
+#   TOARU_SYSROOT       flat sysroot (include/, libc.a, crt0.o, libtoaru-compat.a)
+#   TOARU_GCC_LOCAL     cross runtime tree (default /abc/tiny/_library/gcc_local)
+#   TOARU_ELFPAD        scripts/toaru-elfpad.py
+#
+# Compile:  toaru-gcc -c file.c -o file.o
+# Link:     toaru-gcc a.o ... -o prog   (target crt + libc, static, 0x3F000000)
+set -u
+
+TC=${TOARU_GCC_LOCAL:-/abc/tiny/_library/gcc_local}
+SF=${TOARU_SYSROOT:?set TOARU_SYSROOT to the flat ToaruOS sysroot}
+ELFPAD=${TOARU_ELFPAD:-/abc/tiny/scripts/toaru-elfpad.py}
+CXXVER=${TOARU_CXXVER:-10.3.0}
+CLIB=$TC/lib/gcc/x86_64-pc-toaru/$CXXVER
+HOSTINC=${TOARU_HOSTINC:-$(gcc -print-file-name=include)}
+
+# -U__linux__: Qt 5 must see a generic Unix (Q_OS_TOARU/Q_OS_UNIX), not
+# Q_OS_LINUX; the Linux code paths use futex/inotify/eventfd which ToaruOS
+# does not have.  -D__toaru__ is turned into Q_OS_TOARU by our Qt patch.
+FLAGS="-nostdinc -isystem $SF/include -isystem $HOSTINC \
+ -fno-pie -fno-pic -fno-stack-protector -mno-red-zone \
+ -U__linux__ -U__linux -Ulinux -D__toaru__=1 -D__unix__=1 -Dffs=__builtin_ffs -Dffsl=__builtin_ffsl -Dffsll=__builtin_ffsll"
+
+# query invocations (configure probes) go straight to the host compiler
+if [ $# -eq 1 ]; then
+    case "$1" in
+        --version|-dumpversion|-dumpmachine|-dumpfullversion|--help|-v)
+            exec gcc "$@" ;;
+    esac
+fi
+case "$1" in
+    -print-*|-dumpspecs) exec gcc "$@" ;;
+esac
+
+for a in "$@"; do
+    case "$a" in
+        -c|-E|-S|-fsyntax-only|-M|-MM) exec gcc $FLAGS -std=gnu11 "$@" ;;
+    esac
+done
+
+out=""
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then out="$a"; fi
+    prev="$a"
+done
+
+gcc $FLAGS -nostdlib -static -no-pie -Wl,-Ttext-segment=0x3F000000 \
+    -L"$SF" "$SF/crt0.o" "$SF/crti.o" "$CLIB/crtbegin.o" "$SF/libc.a" "$@" \
+    "$CLIB/libgcc.a" "$CLIB/libgcc_eh.a" "$SF/libtoaru-compat.a" "$SF/libc.a" \
+    "$CLIB/crtend.o" "$SF/crtn.o" || exit 1
+
+if [ -n "$out" ] && [ -f "$out" ]; then
+    python3 -I "$ELFPAD" "$out" "$out" || exit 1
+fi

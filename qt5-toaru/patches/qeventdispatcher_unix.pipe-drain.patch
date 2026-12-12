@@ -1,0 +1,15 @@
+--- a/src/corelib/kernel/qeventdispatcher_unix.cpp
++++ b/src/corelib/kernel/qeventdispatcher_unix.cpp
+@@ -289,8 +289,10 @@
+ #  endif
+         {
+             char c[16];
+-            while (::read(thread_pipe[0], c, sizeof(c)) > 0) {
+-            }
++            /* ToaruOS: fcntl(F_SETFL, O_NONBLOCK) does nothing, so the usual
++               "drain until EAGAIN" loop would block on the wake-up pipe.
++               wakeUps guarantees there is exactly one pending byte. */
++            ::read(thread_pipe[0], c, sizeof(c));
+         }
+ #endif
+         if (!wakeUps.testAndSetRelease(1, 0)) {

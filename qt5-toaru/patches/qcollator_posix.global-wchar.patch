@@ -1,0 +1,42 @@
+--- a/src/corelib/tools/qcollator_posix.cpp
+--- b/src/corelib/tools/qcollator_posix.cpp
+@@ -70,7 +70,7 @@
+     QVarLengthArray<wchar_t> array1, array2;
+     stringToWCharArray(array1, QString(s1, len1));
+     stringToWCharArray(array2, QString(s2, len2));
+-    return std::wcscoll(array1.constData(), array2.constData());
++    return wcscoll(array1.constData(), array2.constData());
+ }
+ 
+ int QCollator::compare(const QString &s1, const QString &s2) const
+@@ -78,7 +78,7 @@
+     QVarLengthArray<wchar_t> array1, array2;
+     stringToWCharArray(array1, s1);
+     stringToWCharArray(array2, s2);
+-    return std::wcscoll(array1.constData(), array2.constData());
++    return wcscoll(array1.constData(), array2.constData());
+ }
+ 
+ int QCollator::compare(const QStringRef &s1, const QStringRef &s2) const
+@@ -97,10 +97,10 @@
+     QVarLengthArray<wchar_t> original;
+     stringToWCharArray(original, string);
+     QVector<wchar_t> result(string.size());
+-    size_t size = std::wcsxfrm(result.data(), original.constData(), string.size());
++    size_t size = wcsxfrm(result.data(), original.constData(), string.size());
+     if (size > uint(result.size())) {
+         result.resize(size+1);
+-        size = std::wcsxfrm(result.data(), original.constData(), string.size());
++        size = wcsxfrm(result.data(), original.constData(), string.size());
+     }
+     result.resize(size+1);
+     result[size] = 0;
+@@ -109,7 +109,7 @@
+ 
+ int QCollatorSortKey::compare(const QCollatorSortKey &otherKey) const
+ {
+-    return std::wcscmp(d->m_key.constData(), otherKey.d->m_key.constData());
++    return wcscmp(d->m_key.constData(), otherKey.d->m_key.constData());
+ }
+ 
+ QT_END_NAMESPACE

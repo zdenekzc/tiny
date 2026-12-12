@@ -1,0 +1,68 @@
+#!/bin/sh
+# toaru-gxx - C++ compiler for ToaruOS built around the HOST g++ (x86_64 Linux).
+#
+# The host g++ compiles against the C++ headers of the gcc_local cross
+# toolchain and the ToaruOS headers of the flat sysroot; the target runtime
+# (libstdc++.a, libgcc, crtbegin/crtend) and libc are linked statically at
+# 0x3F000000.  The gcc_local compiler driver itself is not used.
+#
+#   TOARU_SYSROOT       flat sysroot (include/, libc.a, crt0.o, libtoaru-compat.a)
+#   TOARU_GCC_LOCAL     cross runtime tree (default /abc/tiny/_library/gcc_local)
+#   TOARU_ELFPAD        scripts/toaru-elfpad.py
+#
+# Compile:  toaru-gxx -c file.cpp -o file.o
+# Link:     toaru-gxx a.o ... -o prog
+set -u
+
+TC=${TOARU_GCC_LOCAL:-/abc/tiny/_library/gcc_local}
+SF=${TOARU_SYSROOT:?set TOARU_SYSROOT to the flat ToaruOS sysroot}
+ELFPAD=${TOARU_ELFPAD:-/abc/tiny/scripts/toaru-elfpad.py}
+CXXVER=${TOARU_CXXVER:-10.3.0}
+CXXINC=$TC/x86_64-pc-toaru/include/c++/$CXXVER
+CXXTGT=$CXXINC/x86_64-pc-toaru
+CLIB=$TC/lib/gcc/x86_64-pc-toaru/$CXXVER
+HOSTINC=${TOARU_HOSTINC:-$(gcc -print-file-name=include)}
+# use the sysroot copy with weak math stubs when build-compat.sh made one
+if [ -f "$SF/libstdc++.a" ]; then STDCXX=$SF/libstdc++.a; else STDCXX=$TC/x86_64-pc-toaru/lib/libstdc++.a; fi
+
+# same flags as toaru-gcc: no glibc headers, no Linux-OS selection, no PIE
+# gcc_local's libstdc++ was configured without _GLIBCXX_USE_WCHAR_T, so Qt's
+# std::wstring helpers are compiled out by patches/qstring.no-wstring.patch.
+FLAGS="-nostdinc -isystem $CXXINC -isystem $CXXTGT -isystem $SF/include -isystem $HOSTINC \
+ -fno-pie -fno-pic -fno-stack-protector -mno-red-zone \
+ -U__linux__ -U__linux -Ulinux -D__toaru__=1 -D__unix__=1 -Dffs=__builtin_ffs -Dffsl=__builtin_ffsl -Dffsll=__builtin_ffsll"
+
+# query invocations (configure probes) go straight to the host compiler
+if [ $# -eq 1 ]; then
+    case "$1" in
+        --version|-dumpversion|-dumpmachine|-dumpfullversion|--help|-v)
+            exec g++ "$@" ;;
+    esac
+fi
+case "$1" in
+    -print-*|-dumpspecs) exec g++ "$@" ;;
+esac
+
+for a in "$@"; do
+    case "$a" in
+        -c|-E|-S|-fsyntax-only|-M|-MM) exec g++ $FLAGS -std=gnu++11 -w "$@" ;;
+    esac
+done
+
+out=""
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then out="$a"; fi
+    prev="$a"
+done
+
+g++ $FLAGS -nostdlib -static -no-pie -Wl,-Ttext-segment=0x3F000000 \
+    -L"$SF" -L"$TC/x86_64-pc-toaru/lib" \
+    "$SF/crt0.o" "$SF/crti.o" "$CLIB/crtbegin.o" "$SF/libc.a" "$@" \
+    "$STDCXX" \
+    "$CLIB/libgcc.a" "$CLIB/libgcc_eh.a" "$SF/libtoaru-compat.a" "$SF/libc.a" \
+    "$CLIB/crtend.o" "$SF/crtn.o" || exit 1
+
+if [ -n "$out" ] && [ -f "$out" ]; then
+    python3 -I "$ELFPAD" "$out" "$out" || exit 1
+fi

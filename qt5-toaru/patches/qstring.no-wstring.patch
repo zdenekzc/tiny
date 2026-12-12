@@ -1,0 +1,30 @@
+--- a/src/corelib/tools/qstring.h
++++ b/src/corelib/tools/qstring.h
+@@ -749,8 +749,11 @@
+ 
+     static inline QString fromStdString(const std::string &s);
+     inline std::string toStdString() const;
++#if defined(_GLIBCXX_USE_WCHAR_T)
++    // ToaruOS: gcc_local's libstdc++ was configured without wchar_t support
+     static inline QString fromStdWString(const std::wstring &s);
+     inline std::wstring toStdWString() const;
++#endif
+ 
+ #if defined(Q_COMPILER_UNICODE_STRINGS) || defined(Q_QDOC)
+     static inline QString fromStdU16String(const std::u16string &s);
+@@ -1298,6 +1301,7 @@
+ inline QString QString::fromStdString(const std::string &s)
+ { return fromUtf8(s.data(), int(s.size())); }
+ 
++#if defined(_GLIBCXX_USE_WCHAR_T)
+ inline std::wstring QString::toStdWString() const
+ {
+     std::wstring str;
+@@ -1315,6 +1319,7 @@
+ 
+ inline QString QString::fromStdWString(const std::wstring &s)
+ { return fromWCharArray(s.data(), int(s.size())); }
++#endif
+ 
+ #if defined(Q_COMPILER_UNICODE_STRINGS)
+ inline QString QString::fromStdU16String(const std::u16string &s)
