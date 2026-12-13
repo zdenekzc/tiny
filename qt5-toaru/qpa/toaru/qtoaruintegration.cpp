@@ -821,6 +821,29 @@ void QToaruWindow::applyResizeOffer(uint32_t totalWidth, uint32_t totalHeight, u
     if (!m_window || totalWidth == 0 || totalHeight == 0)
         return;
 
+    // The compositor sends one more offer with the final size when the mouse
+    // button is released.  If that size equals the current one, accepting it
+    // still swaps in a fresh (uninitialized) buffer, but Qt sees no geometry
+    // change and does not repaint -- the window then shows garbage.  Copy the
+    // old buffer (content and decorations) instead of repainting.
+    if (totalWidth == m_window->width && totalHeight == m_window->height) {
+        char *old_buffer = m_window->buffer;
+        const uint32_t old_width = m_window->width;
+        const uint32_t old_height = m_window->height;
+        yutani_window_resize_accept(m_integration->server(), m_window,
+                                    totalWidth, totalHeight);
+        if (old_buffer && m_window->buffer)
+            memcpy(m_window->buffer, old_buffer,
+                   size_t(old_width) * old_height * 4);
+        const bool was_tiled = m_tiled;
+        m_tiled = (flags & YUTANI_RESIZE_TILED) != 0;
+        if (was_tiled != m_tiled)
+            QWindowSystemInterface::handleWindowStateChanged(window(),
+                    m_tiled ? Qt::WindowMaximized : Qt::WindowNoState);
+        yutani_window_resize_done(m_integration->server(), m_window);
+        return;
+    }
+
     // The decor library calls this synchronously: it swaps in the new shared
     // buffer and waits for RESIZE_BUFID.
     yutani_window_resize_accept(m_integration->server(), m_window, totalWidth, totalHeight);

@@ -214,22 +214,18 @@ int main (int argc, char * argv [])
        // w.runJS ();
     #endif
 
-    /* cecko: ukazky v ../input (openDemo pridava "../input/") */
-    w.addDemo ("example.c", "Run / C-- to C, Run / NASM, Run / Basic");
-    w.addDemo ("overload.c", "pretizene funkce a metody");
-    w.addDemo ("avl.c");
-    w.addDemo ("dama.c", "Run / Basic");
-    w.addDemo ("error.c", "chyba prekladu - hlaseni v panelu Info");
-
     // debugWithLLDB (&w, "a.out");
 
     // w.info->append ("info line");
     // w.runCmm ();
 
-    /* qedit [FILE]: open the file given on the command line (the ToaruOS
-       launcher uses this to start on /extras/examples/tcc_hello.c). */
+    /* qedit [FILE]: open the file given on the command line.  The ToaruOS
+       launcher passes an example; without an argument start on avl.c when the
+       examples are installed, otherwise keep the host default. */
     if (args.size () == 2 && !args [1].startsWith ("--"))
         w.openEditor (args [1]);
+    else if (QDir ("/extras/examples").exists ("avl.c"))
+        w.openEditor ("/extras/examples/avl.c");
     else
         w.openEditor ("../input/example.c"); // cecko: ../input (tests/examples/classes.cc)
     // w.openEditor ("../input/example-library.cc");

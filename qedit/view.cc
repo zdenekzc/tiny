@@ -318,16 +318,6 @@ void Window::addView (QString title, QWidget * widget)
     tabs->setCurrentIndex (inx);
 }
 
-void Window::addDemo (QString file_name, const char * note)
-{
-    addMenuItem (demoMenu, file_name, this, SLOT (openDemo ()), "", note);
-}
-
-void Window::addDemoSeparator ()
-{
-    demoMenu->addSeparator ();
-}
-
 void Window::addExample (QString file_name)
 {
     QFileInfo fi (file_name);
@@ -615,13 +605,6 @@ Window::Window (WindowIfc * parent) :
 
    addMenuItem (runMenu, "&Python", this, SLOT (runPython ()), "Shift+F9");
    addMenuItem (runMenu, "&Shell", this, SLOT (runShell ()));
-
-   /* Demo Menu */
-
-   demoMenu = menuBar()->addMenu ("&Demo");
-   #if QT_VERSION >= 0x050100
-   demoMenu->setToolTipsVisible (true);
-   #endif
 
    /* Examples Menu */
 
@@ -2611,18 +2594,6 @@ void Window::runShell ()
       QProcess proc (qApp);
       proc.execute ("bash", args);
       // proc.start ("bash", args);
-   }
-}
-
-/* ---------------------------------------------------------------------- */
-
-void Window::openDemo ()
-{
-   QAction * act = dynamic_cast <QAction*> (sender ());
-   if (act != nullptr)
-   {
-       QString file_name = "../input/" + act->text ();
-       openEditor (file_name);
    }
 }
 

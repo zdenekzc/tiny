@@ -15,7 +15,8 @@
 #      (tcc-guest + sysroot), mini-commander and /extras/examples,
 #   6. stages Qt, the plugin, qedit, the font and that toolchain into an
 #      initramfs (_build/qt5-dyn-ramdisk.tgz) whose graphical session
-#      autostarts qedit on /extras/examples/tcc_hello.c,
+#      autostarts qedit on /extras/examples/avl.c; qedit, mc and tcc are
+#      also on PATH and in the panel's Tiny submenu,
 #   7. boots ToaruOS in QEMU and leaves the VM running.
 #
 # The Qt application is installed in the guest as /extras/qedit; the QPA
@@ -185,6 +186,17 @@ GUEST_EOF
 } >"${PAYLOAD}/compile_examples.sh"
 chmod +x "${PAYLOAD}/compile_examples.sh"
 
+# The panel's Tiny -> tcc entry opens a terminal running this: tcc prints its
+# usage and the terminal stays open until Enter.
+cat >"${PAYLOAD}/tcc-usage.sh" <<'EOS'
+#!/bin/sh
+tcc
+echo
+echo "Press Enter to close."
+read line
+EOS
+chmod +x "${PAYLOAD}/tcc-usage.sh"
+
 # ------------------------------------------------------------ 6) ramdisk
 echo "== staging the payload ..."
 mkdir -p "${PAYLOAD}/fonts"
@@ -209,8 +221,8 @@ if [[ ${DEBUG} == 1 ]]; then
 fi
 cat >>"${PAYLOAD}/run-qedit.sh" <<'EOS'
 echo "RUNTEST: starting qedit" > /dev/ttyS0
-if [ -f /extras/examples/tcc_hello.c ]; then
-    /extras/qedit /extras/examples/tcc_hello.c >> /dev/ttyS0 2>&1
+if [ -f /extras/examples/avl.c ]; then
+    /extras/qedit /extras/examples/avl.c >> /dev/ttyS0 2>&1
 else
     /extras/qedit >> /dev/ttyS0 2>&1
 fi

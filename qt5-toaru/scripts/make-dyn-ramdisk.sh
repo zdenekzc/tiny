@@ -65,7 +65,23 @@ if [ -d "$PAYLOAD" ]; then
     # Same PATH links as mc-toaru/mkiso.sh: the binaries stay in /extras.
     [ -f "$TMP/root/extras/mc" ] && ln -sf /extras/mc "$TMP/root/bin/mc"
     [ -f "$TMP/root/extras/tcc/bin/tcc" ] && ln -sf /extras/tcc/bin/tcc "$TMP/root/bin/tcc"
+    [ -f "$TMP/root/extras/qedit" ] && ln -sf /extras/qedit "$TMP/root/bin/qedit"
     true
+fi
+
+# A "Tiny" submenu in the panel's Applications menu: mc, qedit and tcc (the
+# latter opens a terminal that prints tcc's usage and waits for Enter).
+MENU="$TMP/root/etc/panel.menu"
+if [ -f "$MENU" ] && ! grep -q '^&tiny,' "$MENU"; then
+    echo "== adding the Tiny submenu to /etc/panel.menu"
+    awk '1; $0 == ":_" { print "&tiny,star,Tiny" }' "$MENU" > "$MENU.new" && mv "$MENU.new" "$MENU"
+    cat >>"$MENU" <<'EOS'
+
+:tiny
+exec mc,folder,mini-commander
+exec qedit,file,qedit
+exec terminal /bin/sh /extras/tcc-usage.sh,utilities-terminal,tcc
+EOS
 fi
 if [ -n "${AUTOSTART:-}" ]; then
     echo "== autostarting $AUTOSTART in the graphical session"

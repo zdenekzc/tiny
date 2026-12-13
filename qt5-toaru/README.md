@@ -211,7 +211,11 @@ Details:
   `RESIZE_OFFER` -> `yutani_window_resize_accept` -> render decorations ->
   Qt geometry change + synchronous repaint (`flushWindowSystemEvents`) ->
   `yutani_window_resize_done`.  This paints the new buffer completely before
-  the compositor swaps to it.
+  the compositor swaps to it.  On mouse release the compositor sends one
+  final offer with the *same* size; accepting it would swap in a fresh,
+  unpainted buffer while Qt sees no geometry change and skips the repaint
+  (the window showed sheared/garbled content).  That case copies the old
+  window buffer into the new one instead of repainting.
 * Input: keyboard and mouse events are translated to
   `QWindowSystemInterface` (including the ToaruOS keycodes from the Qt 4.4.3
   cmfb backend); the Yutani socket is drained by a `QSocketNotifier` plus a
@@ -280,8 +284,10 @@ builds the shared Qt, the QPA plugin and qedit, packs them together with the
 same guest toolchain payload as `tests/run-toaru.sh` — TinyCC
 (`/extras/tcc`), mini-commander (`/extras/mc`) and the example sources in
 `/extras/examples` — into `_build/qt5-dyn-ramdisk.tgz`, and boots ToaruOS
-with qedit started on `tcc_hello.c`.  `tcc` and `mc` are also on PATH as
-`/bin/tcc` and `/bin/mc`.
+with qedit started on `avl.c`.  `qedit`, `tcc` and `mc` are also on PATH as
+`/bin/qedit`, `/bin/tcc` and `/bin/mc`, and the panel's **Tiny** submenu
+(inside Applications) starts each of them; its `tcc` entry opens a Terminal
+that prints tcc's usage and waits for Enter.
 
 qedit has an **Examples** menu listing the `*.c` files found in
 `/extras/examples` (override the directory with `QEDIT_EXAMPLES`).  Choosing

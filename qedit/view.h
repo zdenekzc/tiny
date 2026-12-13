@@ -67,7 +67,6 @@ private :
     QMenu * editMenu;
     QMenu * viewMenu;
     QMenu * runMenu;
-    QMenu * demoMenu;
     QMenu * examplesMenu;
     QMenu * tabsMenu;
     QMenu * jumpMenu;
@@ -168,9 +167,6 @@ public:
     void showEditor (TreeItem * node);
 
     void removeEmptyEditor ();
-
-    void addDemo (QString file_name, const char * note = NULL);
-    void addDemoSeparator ();
 
     void addExample (QString file_name);
     void runExampleFile (QString file_name);
@@ -313,7 +309,6 @@ public slots:
     void runJS ();
     void runShell ();
 
-    void openDemo ();
     void runExample ();
     void runCurrentFile ();
 
