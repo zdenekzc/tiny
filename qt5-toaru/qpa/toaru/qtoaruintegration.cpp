@@ -9,10 +9,12 @@
 #include <QtCore/qfile.h>
 #include <QtCore/qsocketnotifier.h>
 #include <QtCore/qtimer.h>
+#include <QtGui/qcursor.h>
 #include <QtGui/qwindow.h>
 #include <QtCore/qcoreevent.h>
 #include <QtPlatformSupport/private/qbasicfontdatabase_p.h>
 #include <QtPlatformSupport/private/qgenericunixeventdispatcher_p.h>
+#include <private/qwindow_p.h>
 
 #include <cstdio>
 #include <cstdarg>
@@ -63,6 +65,57 @@ QSizeF QToaruScreen::physicalSize() const
 }
 
 // ---------------------------------------------------------------------------
+// Window classification and cursor mapping
+
+// Popups, tooltips, splash screens and explicitly frameless windows must not
+// get a Yutani title bar: the client-side decorator would otherwise draw
+// minimize/maximize/close buttons on every combo-box dropdown and menu.
+static bool isDecoratedWindow(QWindow *window)
+{
+    const Qt::WindowType type = window->type();
+    if (type == Qt::Popup || type == Qt::ToolTip || type == Qt::SplashScreen
+            || type == Qt::Desktop || type == Qt::ForeignWindow)
+        return false;
+
+    const Qt::WindowFlags flags = window->flags();
+    if (flags & Qt::FramelessWindowHint)
+        return false;
+    if ((flags & Qt::CustomizeWindowHint) && !(flags & Qt::WindowTitleHint))
+        return false;
+
+    return true;
+}
+
+static int toaruCursorType(Qt::CursorShape shape)
+{
+    switch (shape) {
+    case Qt::IBeamCursor:
+        return YUTANI_CURSOR_TYPE_IBEAM;
+    case Qt::PointingHandCursor:
+        return YUTANI_CURSOR_TYPE_POINT;
+    case Qt::SizeVerCursor:
+        return YUTANI_CURSOR_TYPE_RESIZE_VERTICAL;
+    case Qt::SizeHorCursor:
+        return YUTANI_CURSOR_TYPE_RESIZE_HORIZONTAL;
+    case Qt::SizeFDiagCursor:
+        return YUTANI_CURSOR_TYPE_RESIZE_UP_DOWN;
+    case Qt::SizeBDiagCursor:
+        return YUTANI_CURSOR_TYPE_RESIZE_DOWN_UP;
+    case Qt::SizeAllCursor:
+    case Qt::ClosedHandCursor:
+    case Qt::OpenHandCursor:
+    case Qt::DragMoveCursor:
+    case Qt::DragCopyCursor:
+    case Qt::DragLinkCursor:
+        return YUTANI_CURSOR_TYPE_DRAG;
+    case Qt::BlankCursor:
+        return YUTANI_CURSOR_TYPE_HIDE;
+    default:
+        return YUTANI_CURSOR_TYPE_NORMAL;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // QToaruIntegration
 
 QToaruIntegration::QToaruIntegration(const QStringList &parameters)
@@ -89,6 +142,8 @@ QToaruIntegration::QToaruIntegration(const QStringList &parameters)
     int sh = int(m_server->display_height);
     if (sw <= 0 || sh <= 0) { sw = 1024; sh = 768; }
     m_screen = new QToaruScreen(QRect(0, 0, sw, sh));
+    m_cursor = new QToaruCursor(this);
+    m_screen->setPlatformCursor(m_cursor);
     screenAdded(m_screen, true);
 
     m_fontDatabase = new QBasicFontDatabase;
@@ -138,6 +193,10 @@ QToaruIntegration::~QToaruIntegration()
     m_notifier = nullptr;
     delete m_fontDatabase;
     m_fontDatabase = nullptr;
+    if (m_screen)
+        m_screen->setPlatformCursor(nullptr);
+    delete m_cursor;
+    m_cursor = nullptr;
     m_server = nullptr;
     g_integration = nullptr;
 }
@@ -255,7 +314,7 @@ void QToaruIntegration::processEvents()
             if (window) {
                 struct yutani_msg_window_resize *wr =
                         reinterpret_cast<struct yutani_msg_window_resize *>(msg->data);
-                window->applyResizeOffer(wr->width, wr->height);
+                window->applyResizeOffer(wr->width, wr->height, wr->flags);
             }
             break;
         }
@@ -326,14 +385,25 @@ static Qt::KeyboardModifiers toaruMods(kbd_mod_t mods)
 QToaruWindow::QToaruWindow(QWindow *window, QToaruIntegration *integration)
     : QPlatformWindow(window), m_integration(integration)
 {
-    const QByteArray theme = qgetenv("WM_THEME");
-    const bool simple = theme.startsWith("simple");
-    if (simple) {
-        m_left = m_right = m_bottom = 1;
-        m_top = 24;
+    m_dialog = window->type() == Qt::Dialog || window->type() == Qt::Sheet;
+    m_popup = window->type() == Qt::Popup;
+    m_tooltip = window->type() == Qt::ToolTip;
+    m_splash = window->type() == Qt::SplashScreen;
+    m_decorated = isDecoratedWindow(window);
+
+    if (!m_decorated) {
+        // No title bar, no borders: the whole Yutani window is Qt content.
+        m_left = m_right = m_top = m_bottom = 0;
     } else {
-        m_left = m_right = m_bottom = 6;
-        m_top = 33;
+        const QByteArray theme = qgetenv("WM_THEME");
+        const bool simple = theme.startsWith("simple");
+        if (simple) {
+            m_left = m_right = m_bottom = 1;
+            m_top = 24;
+        } else {
+            m_left = m_right = m_bottom = 6;
+            m_top = 33;
+        }
     }
 
     QRect requested = window->geometry();
@@ -347,6 +417,41 @@ QToaruWindow::QToaruWindow(QWindow *window, QToaruIntegration *integration)
         m_title = QStringLiteral("Qt Application");
 }
 
+// Yutani window creation flags.  Native ToaruOS menus use NO_ANIMATION and
+// DISALLOW_DRAG/RESIZE; dialogs use the squeeze animation and are parented to
+// their owner so the desktop keeps the pair associated.
+uint32_t QToaruWindow::createFlags() const
+{
+    uint32_t flags = 0;
+
+    if (m_popup) {
+        flags |= YUTANI_WINDOW_FLAG_NO_ANIMATION
+               | YUTANI_WINDOW_FLAG_DISALLOW_DRAG
+               | YUTANI_WINDOW_FLAG_DISALLOW_RESIZE;
+    } else if (m_tooltip) {
+        flags |= YUTANI_WINDOW_FLAG_NO_ANIMATION
+               | YUTANI_WINDOW_FLAG_DISALLOW_DRAG
+               | YUTANI_WINDOW_FLAG_DISALLOW_RESIZE
+               | YUTANI_WINDOW_FLAG_NO_STEAL_FOCUS;
+    } else if (m_splash) {
+        flags |= YUTANI_WINDOW_FLAG_NO_ANIMATION
+               | YUTANI_WINDOW_FLAG_NO_STEAL_FOCUS;
+    }
+
+    if (m_dialog)
+        flags |= YUTANI_WINDOW_FLAG_DIALOG_ANIMATION;
+
+    return flags;
+}
+
+static yutani_window_t *transientParentHandle(QWindow *window)
+{
+    QWindow *parent = window->transientParent();
+    if (!parent || !parent->handle())
+        return nullptr;
+    return static_cast<QToaruWindow *>(parent->handle())->handle();
+}
+
 // Qt creates a couple of hidden helper QWindows (desktop/foreign windows)
 // before the real top-level window.  Creating a Yutani window for those made
 // stray decorated "Qt Application" windows, so the real window is created
@@ -356,27 +461,69 @@ void QToaruWindow::ensureWindow()
     if (m_window)
         return;
 
-    m_window = yutani_window_create(m_integration->server(),
-                                    m_contentSize.width() + m_left + m_right,
-                                    m_contentSize.height() + m_top + m_bottom);
+    uint32_t flags = createFlags();
+    yutani_window_t *parent = nullptr;
+    if (m_popup || m_tooltip || m_dialog) {
+        parent = transientParentHandle(window());
+        if (parent)
+            flags |= YUTANI_WINDOW_FLAG_PARENT_WID;
+    }
+
+    const int totalWidth = m_contentSize.width() + m_left + m_right;
+    const int totalHeight = m_contentSize.height() + m_top + m_bottom;
+    if (flags & YUTANI_WINDOW_FLAG_PARENT_WID)
+        m_window = yutani_window_create_flags(m_integration->server(),
+                                              totalWidth, totalHeight, flags, parent);
+    else
+        m_window = yutani_window_create_flags(m_integration->server(),
+                                              totalWidth, totalHeight, flags);
     if (!m_window)
-        qFatal("toaru QPA: yutani_window_create() failed");
+        qFatal("toaru QPA: yutani_window_create_flags() failed");
 
     m_integration->registerWindow(m_window->wid, this);
 
-    struct decor_bounds bounds;
-    if (decor_get_bounds(m_window, &bounds) == 0) {
-        m_left = bounds.left_width;
-        m_top = bounds.top_height;
-        m_right = bounds.right_width;
-        m_bottom = bounds.bottom_height;
-        m_integration->setTopHeight(m_top);
+    if (m_decorated) {
+        struct decor_bounds bounds;
+        if (decor_get_bounds(m_window, &bounds) == 0) {
+            m_left = bounds.left_width;
+            m_top = bounds.top_height;
+            m_right = bounds.right_width;
+            m_bottom = bounds.bottom_height;
+            m_integration->setTopHeight(m_top);
+        }
     }
     m_contentSize = QSize(int(m_window->width) - m_left - m_right,
                           int(m_window->height) - m_top - m_bottom);
 
-    m_frameX = m_pendingGeometry.x() - m_left;
-    m_frameY = m_pendingGeometry.y() - m_top;
+    // Popups live in the menu stack: above normal windows, below the panel.
+    if (m_popup || m_tooltip)
+        yutani_set_stack(m_integration->server(), m_window, YUTANI_ZORDER_MENU);
+
+    // Tooltips must not swallow clicks intended for the window below.
+    if (m_tooltip)
+        yutani_window_update_shape(m_integration->server(), m_window,
+                                   YUTANI_SHAPE_THRESHOLD_PASSTHROUGH);
+
+    // A Qt application that never called move()/setGeometry() leaves
+    // positionAutomatic set; Yutani has no window manager to place the
+    // window, so center it like the native ToaruOS applications do.
+    if (m_decorated && !m_popup && !m_tooltip
+            && QWindowPrivate::get(window())->positionAutomatic) {
+        const int sw = m_integration->screen()->geometry().width();
+        const int sh = m_integration->screen()->geometry().height();
+        const int fw = m_contentSize.width() + m_left + m_right;
+        const int fh = m_contentSize.height() + m_top + m_bottom;
+        m_frameX = (sw - fw) / 2;
+        m_frameY = (sh - fh) / 2;
+        if (m_frameX < 0) m_frameX = 0;
+        if (m_frameY < 0) m_frameY = 0;
+    } else {
+        m_frameX = m_pendingGeometry.x() - m_left;
+        m_frameY = m_pendingGeometry.y() - m_top;
+    }
+    m_pendingGeometry = QRect(m_frameX + m_left, m_frameY + m_top,
+                              m_contentSize.width(), m_contentSize.height());
+
     if (m_frameX != 0 || m_frameY != 0)
         yutani_window_move(m_integration->server(), m_window, m_frameX, m_frameY);
 
@@ -385,7 +532,48 @@ void QToaruWindow::ensureWindow()
         yutani_window_advertise(m_integration->server(), m_window, name.data());
         m_advertised = true;
     }
+
+    // State the application asked for while the window did not exist yet.
+    if (m_visible && (window()->windowState() & Qt::WindowMaximized) && !m_tiled)
+        yutani_special_request(m_integration->server(), m_window,
+                               YUTANI_SPECIAL_REQUEST_MAXIMIZE);
+
     renderDecorations();
+}
+
+// Yutani has no "hide" request, so closing the client window is the correct
+// way to make it disappear.  Qt recreates the platform window on the next
+// show().  This matters for reused popups: a QMenu that is hidden used to
+// stay on screen with its last contents until the process exited.
+void QToaruWindow::hideWindow()
+{
+    if (!m_window)
+        return;
+
+    qlog("hideWindow wid=%u begin", m_window->wid);
+    QWindow *restoreFocus = nullptr;
+    if (m_popup || m_tooltip) {
+        QWindow *parent = window()->transientParent();
+        if (parent && parent->handle() && static_cast<QToaruWindow *>(parent->handle())->handle())
+            restoreFocus = parent;
+    }
+
+    m_integration->unregisterWindow(m_window->wid);
+    yutani_close(m_integration->server(), m_window);
+    m_window = nullptr;
+    m_advertised = false;
+    m_active = false;
+    m_tiled = false;
+    m_minimized = false;
+    m_mouseInContent = false;
+    qlog("hideWindow closed");
+
+    if (restoreFocus) {
+        QToaruWindow *parentWindow = static_cast<QToaruWindow *>(restoreFocus->handle());
+        if (parentWindow->handle())
+            yutani_focus_window(m_integration->server(), parentWindow->handle()->wid);
+        QWindowSystemInterface::handleWindowActivated(restoreFocus);
+    }
 }
 
 QToaruWindow::~QToaruWindow()
@@ -411,8 +599,10 @@ void QToaruWindow::setGeometry(const QRect &rect)
 {
     if (rect.width() <= 0 || rect.height() <= 0)
         return;
+
+    m_pendingGeometry = rect;
+
     if (!m_window) {
-        m_pendingGeometry = rect;
         m_contentSize = rect.size();
         return;
     }
@@ -441,29 +631,66 @@ QRect QToaruWindow::geometry() const
 void QToaruWindow::setVisible(bool visible)
 {
     m_visible = visible;
-    if (visible)
-        ensureWindow();
+
+    if (!visible) {
+        hideWindow();
+        return;
+    }
+
+    ensureWindow();
     if (!m_window)
         return;
 
-    if (visible) {
-        if (!m_advertised) {
-            QByteArray name = m_title.toUtf8();
-            yutani_window_advertise(m_integration->server(), m_window, name.data());
+    if (!m_advertised) {
+        QByteArray name = m_title.toUtf8();
+        yutani_window_advertise(m_integration->server(), m_window, name.data());
+        if (!m_tooltip && !m_splash)
             yutani_focus_window(m_integration->server(), m_window->wid);
-            m_advertised = true;
+        m_advertised = true;
+    }
+    renderDecorations();
+    QWindowSystemInterface::handleExposeEvent(window(), QRegion(0, 0,
+            m_contentSize.width(), m_contentSize.height()));
+    if (m_decorated && qEnvironmentVariableIsSet("QTOARU_WARP")) {
+        int wx = 0, wy = 0;
+        QByteArray spec = qgetenv("QTOARU_WARP");
+        if (sscanf(spec.constData(), "%d,%d", &wx, &wy) == 2) {
+            qlog("warp %d,%d frame=%d,%d size=%dx%d", wx, wy, m_frameX, m_frameY, m_window->width, m_window->height);
+            yutani_window_warp_mouse(m_integration->server(), m_window, wx, wy);
         }
-        renderDecorations();
-        QWindowSystemInterface::handleExposeEvent(window(), QRegion(0, 0,
-                m_contentSize.width(), m_contentSize.height()));
-        if (qEnvironmentVariableIsSet("QTOARU_WARP")) {
-            int wx = 0, wy = 0;
-            QByteArray spec = qgetenv("QTOARU_WARP");
-            if (sscanf(spec.constData(), "%d,%d", &wx, &wy) == 2) {
-                qlog("warp %d,%d frame=%d,%d size=%dx%d", wx, wy, m_frameX, m_frameY, m_window->width, m_window->height);
-                yutani_window_warp_mouse(m_integration->server(), m_window, wx, wy);
-            }
+    }
+}
+
+void QToaruWindow::setWindowState(Qt::WindowState state)
+{
+    if (!m_window) {
+        // The state is remembered by QWindow and applied by ensureWindow().
+        return;
+    }
+
+    switch (state) {
+    case Qt::WindowMinimized:
+        if (!m_minimized) {
+            m_minimized = true;
+            yutani_special_request(m_integration->server(), m_window,
+                                   YUTANI_SPECIAL_REQUEST_MINIMIZE);
         }
+        break;
+    case Qt::WindowMaximized:
+    case Qt::WindowFullScreen:
+        m_minimized = false;
+        if (!m_tiled)
+            yutani_special_request(m_integration->server(), m_window,
+                                   YUTANI_SPECIAL_REQUEST_MAXIMIZE);
+        break;
+    case Qt::WindowNoState:
+        m_minimized = false;
+        if (m_tiled)
+            yutani_special_request(m_integration->server(), m_window,
+                                   YUTANI_SPECIAL_REQUEST_MAXIMIZE);
+        break;
+    default:
+        break;
     }
 }
 
@@ -481,8 +708,16 @@ void QToaruWindow::setWindowTitle(const QString &title)
 void QToaruWindow::raise()
 {
     ensureWindow();
-    if (m_window)
-        yutani_set_stack(m_integration->server(), m_window, YUTANI_ZORDER_TOP);
+    if (!m_window || m_minimized)
+        return;
+
+    // YUTANI_ZORDER_TOP is the single panel/taskbar slot; putting a normal
+    // window there would displace the desktop panel.  Popups go to the menu
+    // stack and ordinary windows to the top of the regular stack.
+    if (m_popup || m_tooltip)
+        yutani_set_stack(m_integration->server(), m_window, YUTANI_ZORDER_MENU);
+    else
+        yutani_set_stack(m_integration->server(), m_window, 1);
 }
 
 void QToaruWindow::requestActivateWindow()
@@ -498,7 +733,15 @@ void QToaruWindow::setActive(bool active)
     if (m_active == active)
         return;
     m_active = active;
-    m_window->focused = active ? 1 : 0;
+    if (m_window)
+        m_window->focused = active ? 1 : 0;
+    if (active && m_minimized) {
+        // Restored from the panel: the compositor does not send a state
+        // notification, but the window is on screen again.
+        m_minimized = false;
+        if (window())
+            QWindowSystemInterface::handleWindowStateChanged(window(), Qt::WindowNoState);
+    }
     renderDecorations();
     if (active && window())
         QWindowSystemInterface::handleWindowActivated(window());
@@ -534,7 +777,7 @@ QPoint QToaruWindow::mapFromGlobal(const QPoint &pos) const
 
 void QToaruWindow::renderDecorations()
 {
-    if (!m_window || !m_window->buffer)
+    if (!m_decorated || !m_window || !m_window->buffer)
         return;
 
     gfx_context_t gfx;
@@ -550,35 +793,58 @@ void QToaruWindow::renderDecorations()
 
     QByteArray title = m_title.toUtf8();
     render_decorations(m_window, &gfx, title.data());
-    yutani_flip_region(m_integration->server(), m_window, 0, 0,
-                       int32_t(m_window->width), int32_t(m_top));
+
+    // The decorator paints the title bar *and* the left/right/bottom border
+    // strips.  Flipping only the top strip left the side borders stale after
+    // a focus change, so flip each decorated edge separately (the content in
+    // between is flipped by QToaruBackingStore::flush()).
+    const int32_t w = int32_t(m_window->width);
+    const int32_t h = int32_t(m_window->height);
+    if (m_top > 0)
+        yutani_flip_region(m_integration->server(), m_window, 0, 0, w, m_top);
+    if (m_bottom > 0)
+        yutani_flip_region(m_integration->server(), m_window, 0, h - m_bottom, w, m_bottom);
+    if (m_left > 0)
+        yutani_flip_region(m_integration->server(), m_window, 0, m_top,
+                           m_left, h - m_top - m_bottom);
+    if (m_right > 0)
+        yutani_flip_region(m_integration->server(), m_window, w - m_right, m_top,
+                           m_right, h - m_top - m_bottom);
 }
 
-void QToaruWindow::applyResizeOffer(uint32_t totalWidth, uint32_t totalHeight)
+void QToaruWindow::applyResizeOffer(uint32_t totalWidth, uint32_t totalHeight, uint32_t flags)
 {
-    if (!m_window || totalWidth == 0 || totalHeight <= uint32_t(m_top))
+    if (!m_window || totalWidth == 0 || totalHeight == 0)
         return;
 
     // The decor library calls this synchronously: it swaps in the new shared
     // buffer and waits for RESIZE_BUFID.
     yutani_window_resize_accept(m_integration->server(), m_window, totalWidth, totalHeight);
 
-    struct decor_bounds bounds;
-    if (decor_get_bounds(m_window, &bounds) == 0) {
-        m_left = bounds.left_width;
-        m_top = bounds.top_height;
-        m_right = bounds.right_width;
-        m_bottom = bounds.bottom_height;
-        m_integration->setTopHeight(m_top);
+    if (m_decorated) {
+        struct decor_bounds bounds;
+        if (decor_get_bounds(m_window, &bounds) == 0) {
+            m_left = bounds.left_width;
+            m_top = bounds.top_height;
+            m_right = bounds.right_width;
+            m_bottom = bounds.bottom_height;
+            m_integration->setTopHeight(m_top);
+        }
     }
     m_contentSize = QSize(int(m_window->width) - m_left - m_right,
                           int(m_window->height) - m_top - m_bottom);
+    m_tiled = (flags & YUTANI_RESIZE_TILED) != 0;
+    m_minimized = false;
+    m_pendingGeometry = QRect(m_frameX + m_left, m_frameY + m_top,
+                              m_contentSize.width(), m_contentSize.height());
 
     // Draw the title bar into the new buffer before Qt paints the content, and
     // let Qt repaint synchronously before telling the server the resize is
     // done; that avoids showing a blank window while the user drags an edge.
     renderDecorations();
     QWindowSystemInterface::handleGeometryChange(window(), contentRect());
+    QWindowSystemInterface::handleWindowStateChanged(window(),
+            m_tiled ? Qt::WindowMaximized : Qt::WindowNoState);
     QWindowSystemInterface::handleExposeEvent(window(), QRegion(0, 0,
             m_contentSize.width(), m_contentSize.height()));
     QWindowSystemInterface::flushWindowSystemEvents();
@@ -593,9 +859,32 @@ void QToaruWindow::handleMouse(const struct yutani_msg_window_mouse_event *me)
          me->old_x, me->old_y, me->buttons, me->command);
     const int x = me->new_x - m_left;
     const int y = me->new_y - m_top;
-    if (y < 0)                    // title bar, handled by the decorator
-        return;
-    if (x < 0 || x >= m_contentSize.width() || y >= m_contentSize.height())
+    const bool inContent = (x >= 0 && x < m_contentSize.width()
+                            && y >= 0 && y < m_contentSize.height());
+
+    // Yutani only reports ENTER/LEAVE at the window boundary, so track the
+    // transition between the content area and the client-side decoration.
+    // Hover states and cursor changes in Qt depend on these events.
+    if (inContent != m_mouseInContent) {
+        m_mouseInContent = inContent;
+        if (inContent) {
+            const QPointF local(x, y);
+            const QPointF global = contentRect().topLeft() + local;
+            QWindowSystemInterface::handleEnterEvent(window(), local, global);
+            // Qt skips setCursor() when the shape did not change, which would
+            // lose the cursor after a leave/enter cycle; re-apply it here.
+            if (window())
+                QWindowPrivate::get(window())->applyCursor();
+        } else {
+            QWindowSystemInterface::handleLeaveEvent(window());
+            if (m_window)
+                yutani_window_show_mouse(m_integration->server(), m_window,
+                                         YUTANI_CURSOR_TYPE_RESET);
+            return;
+        }
+    }
+
+    if (!inContent)               // title bar, handled by the decorator
         return;
 
     Qt::MouseButtons buttons;
@@ -634,6 +923,40 @@ void QToaruWindow::handleKey(const struct yutani_msg_key_event *ke)
     const QEvent::Type type = (ev->action == KEY_ACTION_DOWN)
             ? QEvent::KeyPress : QEvent::KeyRelease;
     QWindowSystemInterface::handleKeyEvent(window(), type, key, mods, text);
+}
+
+// ---------------------------------------------------------------------------
+// Cursor
+
+void QToaruWindow::applyCursorShape(Qt::CursorShape shape)
+{
+    m_cursorShape = shape;
+    if (m_window)
+        yutani_window_show_mouse(m_integration->server(), m_window,
+                                 toaruCursorType(shape));
+}
+
+void QToaruWindow::restoreCursor()
+{
+    applyCursorShape(m_cursorShape);
+}
+
+void QToaruCursor::changeCursor(QCursor *cursor, QWindow *window)
+{
+    if (!m_integration)
+        return;
+
+    QToaruWindow *platformWindow = nullptr;
+    if (window && window->handle())
+        platformWindow = static_cast<QToaruWindow *>(window->handle());
+
+    if (!platformWindow)
+        return;
+
+    if (cursor)
+        platformWindow->applyCursorShape(cursor->shape());
+    else
+        platformWindow->restoreCursor();
 }
 
 // ---------------------------------------------------------------------------

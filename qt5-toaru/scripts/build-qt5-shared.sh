@@ -45,6 +45,7 @@ apply()
 }
 apply "$HERE/patches/qsystemdetection.toaru.patch"
 apply "$HERE/patches/qeventdispatcher_unix.pipe-drain.patch"
+apply "$HERE/patches/qthread.toaru-finish.patch"
 apply "$HERE/patches/qstring.no-wstring.patch"
 apply "$HERE/patches/qcollator_posix.global-wchar.patch"
 apply "$HERE/patches/qlogging.no-thread-local.patch"

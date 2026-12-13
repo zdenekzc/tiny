@@ -10,6 +10,7 @@
 #include <qpa/qplatformscreen.h>
 #include <qpa/qplatformwindow.h>
 #include <qpa/qplatformbackingstore.h>
+#include <qpa/qplatformcursor.h>
 
 #include <QtCore/qhash.h>
 #include <QtCore/qsize.h>
@@ -30,6 +31,17 @@ class QToaruIntegration;
 class QToaruWindow;
 class QToaruBackingStore;
 
+class QToaruCursor : public QPlatformCursor
+{
+public:
+    explicit QToaruCursor(QToaruIntegration *integration)
+        : m_integration(integration) {}
+    void changeCursor(QCursor *cursor, QWindow *window) override;
+
+private:
+    QToaruIntegration *m_integration;
+};
+
 class QToaruScreen : public QPlatformScreen
 {
 public:
@@ -39,8 +51,11 @@ public:
     QImage::Format format() const override { return QImage::Format_ARGB32_Premultiplied; }
     QSizeF physicalSize() const override;
     QString name() const override { return QStringLiteral("toaru"); }
+    QPlatformCursor *cursor() const override { return m_cursor; }
+    void setPlatformCursor(QPlatformCursor *cursor) { m_cursor = cursor; }
 private:
     QRect m_geometry;
+    QPlatformCursor *m_cursor = nullptr;
 };
 
 class QToaruIntegration : public QPlatformIntegration
@@ -57,6 +72,7 @@ public:
     void initialize() override;
 
     yutani_t *server() const { return m_server; }
+    QToaruScreen *screen() const { return m_screen; }
     void setTopHeight(int top) { m_topHeight = top; }
 
     QToaruWindow *windowFor(yutani_wid_t wid) const { return m_windows.value(wid); }
@@ -73,6 +89,7 @@ private:
     QSocketNotifier *m_notifier = nullptr;
     QTimer *m_pollTimer = nullptr;
     QBasicFontDatabase *m_fontDatabase = nullptr;
+    QToaruCursor *m_cursor = nullptr;
     QHash<yutani_wid_t, QToaruWindow *> m_windows;
     int m_topHeight = 33;
 };
@@ -87,6 +104,7 @@ public:
     QRect geometry() const override;
     void setVisible(bool visible) override;
     void setWindowTitle(const QString &title) override;
+    void setWindowState(Qt::WindowState state) override;
     void raise() override;
     void requestActivateWindow() override;
     bool isActive() const override { return m_active; }
@@ -103,17 +121,21 @@ public:
     int bottomMargin() const { return m_bottom; }
     QRect contentRect() const;
     void renderDecorations();
-    void applyResizeOffer(uint32_t totalWidth, uint32_t totalHeight);
+    void applyResizeOffer(uint32_t totalWidth, uint32_t totalHeight, uint32_t flags);
     void handleMouse(const struct yutani_msg_window_mouse_event *me);
     void applyMove(int x, int y) { m_frameX = x; m_frameY = y; }
     void handleKey(const struct yutani_msg_key_event *ke);
     void setActive(bool active);
+    void applyCursorShape(Qt::CursorShape shape);
+    void restoreCursor();
 
     void setBackingStore(QToaruBackingStore *store) { m_backing = store; }
     QToaruBackingStore *backingStore() const { return m_backing; }
 
 private:
     void ensureWindow();
+    void hideWindow();
+    uint32_t createFlags() const;
     QToaruIntegration *m_integration = nullptr;
     yutani_window_t *m_window = nullptr;
     int m_left = 1, m_top = 28, m_right = 1, m_bottom = 1;
@@ -121,9 +143,18 @@ private:
     QSize m_contentSize;
     QRect m_pendingGeometry;
     QString m_title;
+    Qt::CursorShape m_cursorShape = Qt::ArrowCursor;
+    bool m_decorated = true;
+    bool m_popup = false;
+    bool m_tooltip = false;
+    bool m_splash = false;
+    bool m_dialog = false;
     bool m_visible = false;
     bool m_active = false;
     bool m_advertised = false;
+    bool m_tiled = false;
+    bool m_minimized = false;
+    bool m_mouseInContent = false;
     QToaruBackingStore *m_backing = nullptr;
 };
 

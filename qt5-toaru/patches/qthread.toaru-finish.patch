@@ -1,0 +1,19 @@
+--- a/src/corelib/thread/qthread_unix.cpp
++++ b/src/corelib/thread/qthread_unix.cpp
+@@ -376,7 +376,16 @@ void *QThreadPrivate::start(void *arg)
+ #endif
+     thr->run();
+ 
++#ifdef Q_OS_TOARU
++    /* ToaruOS libc implements pthread_cleanup_push/pop as no-ops, so the
++       cleanup handler pushed at the top of this function never runs.  Call
++       finish() explicitly: otherwise d->running stays true and every
++       QThread::wait() blocks forever (QFileDialog teardown did exactly that
++       through QFileInfoGatherer). */
++    QThreadPrivate::finish(arg);
++#else
+     pthread_cleanup_pop(1);
++#endif
+ 
+     return 0;
+ }

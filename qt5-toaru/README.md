@@ -107,6 +107,12 @@ the Qt 5 sources need but ToaruOS does not ship (`sys/mman.h` flags,
 * `patches/qeventdispatcher_unix.pipe-drain.patch` — `fcntl(F_SETFL,
   O_NONBLOCK)` is a no-op in ToaruOS, so drain the wake-up pipe with a single
   `read` instead of until EAGAIN.
+* `patches/qthread.toaru-finish.patch` — ToaruOS libc implements
+  `pthread_cleanup_push/pop` as no-ops, so the `QThreadPrivate::finish()`
+  handler never ran, `d->running` stayed true and every `QThread::wait()`
+  blocked forever.  Explicitly call `finish()` after `run()`; without this,
+  closing a `QFileDialog` froze the application while destroying its
+  `QFileInfoGatherer` thread.
 * `patches/qminimal.freetype-fonts.patch` — without FontConfig, let the
   minimal plugin use `QBasicFontDatabase` (bundled FreeType) so
   `QT_QPA_FONTDIR` TTFs work instead of only QPF2 files.
@@ -209,7 +215,36 @@ Details:
 * Input: keyboard and mouse events are translated to
   `QWindowSystemInterface` (including the ToaruOS keycodes from the Qt 4.4.3
   cmfb backend); the Yutani socket is drained by a `QSocketNotifier` plus a
-  10 ms polling fallback.
+  10 ms polling fallback.  Enter/leave events are synthesized when the
+  pointer crosses between the content area and the decorations (Qt hover
+  states and cursor changes need them), and a `QPlatformCursor` maps the Qt
+  cursor shapes (arrow, I-beam, pointing hand, size cursors, drag, blank) to
+  `YUTANI_CURSOR_TYPE_*`.
+* Window kinds: `Qt::Popup`, `Qt::ToolTip`, `Qt::SplashScreen` and frameless
+  windows are created without decorations.  Popups use the same native flags
+  as ToaruOS menus (`NO_ANIMATION | DISALLOW_DRAG | DISALLOW_RESIZE` plus the
+  transient parent wid) and live in the menu stack; tooltips also set
+  `NO_STEAL_FOCUS` and `YUTANI_SHAPE_THRESHOLD_PASSTHROUGH`, so clicks reach
+  the window below.  Dialogs use `DIALOG_ANIMATION` and are parented to their
+  owner.  Before this, every combo-box dropdown and menu got a decorated
+  title bar with minimize/maximize/close buttons.
+* Hiding: Yutani has no hide request, so `setVisible(false)` closes the
+  Yutani window and the next `show()` recreates it.  Popups hand focus back
+  to their transient parent.  Previously a hidden `QMenu` stayed on screen
+  with stale contents.
+* Placement: when the application never called `move()`/`setGeometry()`
+  (`QWindowPrivate::positionAutomatic`), the window is centered on the
+  screen like the native ToaruOS applications.  The (0,0) default used to
+  put the title bar under the top panel.
+* Window state: `setWindowState()` drives the compositor's
+  `MAXIMIZE`/`MINIMIZE` special requests; `RESIZE_OFFER` tile flags are
+  reported back as `Qt::WindowMaximized`/`Qt::WindowNoState`.  Maximize and
+  restore via the title bar or double-click keep Qt's state in sync.
+* Decorations are re-flipped on all four decorated strips; the old code only
+  flipped the title bar, so the side/bottom borders stayed stale after a
+  focus change.  `raise()` uses the menu stack for popups and the top of the
+  regular stack for windows — never `YUTANI_ZORDER_TOP`, which is the single
+  panel slot.
 * `WM_THEME=fancy` is selected if unset; `QTOARU_DEBUG=1` logs Yutani
   messages to `/dev/ttyS0`.
 
@@ -223,12 +258,12 @@ Tested on a 1440x900 graphical ToaruOS session (`tests/window5`):
   a move: every frame contained the fully painted window, no blank/black
   frames.
 
-Interactive mouse dragging in the QEMU guest could not be exercised on this
-host: QMP absolute pointer movement reaches the guest, but QEMU's button and
-key injection did not (a stock desktop icon did not react either).  The
-decoration hit-testing itself is the stock `libtoaru_decorations` code used
-by the desktop; `window5` supports `QTOARU_WARP=x,y` and `QTWIN_ANIM=1`
-for on-target testing when input injection is available.
+The window behaviour above was exercised interactively over QMP
+(`input-send-event` absolute pointer + button events) with a qedit session:
+opening menu-bar menus, closing them by choosing an item, opening the
+`QFileDialog`, opening its combo-box popup, cancelling the dialog (no freeze),
+and double-clicking the title bar to maximize/restore.  `window5` also
+supports `QTOARU_WARP=x,y` and `QTWIN_ANIM=1` for scripted captures.
 
 `tests/run-toaru.sh` now passes `NO_TUTORIAL=1` to `mc-toaru/mkiso.sh`, which
 creates `/home/local/.tutorial-shown` in the ramdisk so the welcome dialog
