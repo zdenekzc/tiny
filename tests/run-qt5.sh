@@ -11,12 +11,17 @@
 #      (_build/qt5-build-shared; the first run takes a long time),
 #   3. rebuilds the Yutani QPA plugin (_build/qt5-qpa-toaru/libqtoaru.so),
 #   4. rebuilds qedit against the shared Qt (_build/qedit-toaru/qedit),
-#   5. stages Qt, the plugin, qedit and a font into an initramfs
-#      (_build/qt5-dyn-ramdisk.tgz) whose graphical session autostarts qedit,
-#   6. boots ToaruOS in QEMU and leaves the VM running.
+#   5. builds/stages the guest toolchain from tests/run-toaru.sh: TinyCC
+#      (tcc-guest + sysroot), mini-commander and /extras/examples,
+#   6. stages Qt, the plugin, qedit, the font and that toolchain into an
+#      initramfs (_build/qt5-dyn-ramdisk.tgz) whose graphical session
+#      autostarts qedit on /extras/examples/tcc_hello.c,
+#   7. boots ToaruOS in QEMU and leaves the VM running.
 #
 # The Qt application is installed in the guest as /extras/qedit; the QPA
 # plugin is loaded from /usr/lib/qt5/plugins/platforms/libqtoaru.so.
+# qedit's Examples menu compiles and runs the files in /extras/examples with
+# /extras/tcc/bin/tcc (tcc and mc are also on PATH as /bin/tcc, /bin/mc).
 #
 # Optional environment variables:
 #   VISIBLE=0|1    open a QEMU window (default: 1 when DISPLAY or
@@ -44,6 +49,10 @@ QT_SRC="${QT_SRC:-${BUILD}/qt5-src/qtbase}"
 SF="${TOARU_SYSROOT:-${BUILD}/qt5-sysroot}"
 TC="${TOARU_GCC_LOCAL:-${REPO_ROOT}/_library/gcc_local}"
 QEDIT_BUILD="${QEDIT_BUILD:-${BUILD}/qedit-toaru}"
+TCC="${TCC:-${BUILD}/tcc-toaru/bin/x86_64-toaru-tcc}"
+TCC_GUEST="${TCC_GUEST:-${BUILD}/tcc-toaru/tcc-guest}"
+TCC_SYSROOT="${TCC_SYSROOT:-${BUILD}/tcc-toaru/lib}"
+MC_BIN="${MC_BIN:-${BUILD}/output/mc}"
 PAYLOAD="${PAYLOAD:-${BUILD}/qt5-dyn-payload}"
 RAMDISK="${RAMDISK:-${BUILD}/qt5-dyn-ramdisk.tgz}"
 VM="${REPO_ROOT}/scripts/toaru-vm.sh"
@@ -126,7 +135,57 @@ if ! (
 fi
 [[ -x ${QEDIT_BUILD}/qedit ]] || die "missing ${QEDIT_BUILD}/qedit"
 
-# ------------------------------------------------------------ 5) ramdisk
+# ---------------------------------------- 5) TinyCC, mini-commander, examples
+# The same guest toolchain payload as tests/run-toaru.sh: the example sources
+# in /extras/examples are compiled with the in-guest tcc (qedit's Examples
+# menu uses /extras/tcc/bin/tcc).
+if [[ ! -x ${TCC} || ! -f ${TCC_GUEST} || ! -f ${TCC_SYSROOT}/libc.a ]]; then
+    echo "== building TinyCC (cross compiler and guest tcc; this takes a while) ..."
+    "${REPO_ROOT}/scripts/mktcc.sh"
+fi
+[[ -x ${TCC} && -f ${TCC_GUEST} && -f ${TCC_SYSROOT}/libc.a ]] \
+    || die "TinyCC is not usable (run scripts/mktcc.sh)"
+
+if [[ ! -x ${MC_BIN} ]]; then
+    echo "== building mini-commander ..."
+    "${REPO_ROOT}/mc-toaru/build.sh" mc
+fi
+[[ -x ${MC_BIN} ]] || die "missing ${MC_BIN} (run mc-toaru/build.sh mc)"
+
+echo "== staging TinyCC, mini-commander and examples ..."
+rm -rf "${PAYLOAD}/tcc" "${PAYLOAD}/examples"
+mkdir -p "${PAYLOAD}/tcc/bin" "${PAYLOAD}/tcc/lib" "${PAYLOAD}/examples"
+install -m 755 "${TCC_GUEST}" "${PAYLOAD}/tcc/bin/tcc"
+install -m 644 "${TCC_SYSROOT}"/crt0.o "${TCC_SYSROOT}"/crti.o "${TCC_SYSROOT}"/crtn.o \
+               "${TCC_SYSROOT}"/libc.a "${TCC_SYSROOT}"/libtcc1.a "${PAYLOAD}/tcc/lib/"
+cp -a "${TCC_SYSROOT}/include" "${PAYLOAD}/tcc/include"
+install -m 755 "${MC_BIN}" "${PAYLOAD}/mc"
+
+cp "${REPO_ROOT}/tests/examples/"*.c "${PAYLOAD}/examples/"
+cp "${REPO_ROOT}/tcc/toaru/test.c" "${PAYLOAD}/examples/tcc_test.c"
+
+# ToaruOS's esh has no for loop and splits commands at ';', so generate the
+# list of examples here (same helper as tests/run-toaru.sh).
+{
+    cat <<'GUEST_EOF'
+#!/bin/sh
+# Compiles and runs every *.c in /extras/examples.
+if not stat -q /extras/tcc/bin/tcc then echo "tcc is missing from the ramdisk"
+if not stat -q /extras/tcc/bin/tcc then exit 1
+
+GUEST_EOF
+    for src in "${PAYLOAD}"/examples/*.c; do
+        name=$(basename "$src" .c)
+        printf 'echo "== /extras/examples/%s.c"\n' "$name"
+        printf 'if stat -q "/tmp/%s" then rm "/tmp/%s"\n' "$name" "$name"
+        printf '/extras/tcc/bin/tcc -o "/tmp/%s" "/extras/examples/%s.c"\n' "$name" "$name"
+        printf 'if stat -q "/tmp/%s" then "/tmp/%s"\n' "$name" "$name"
+        printf 'if not stat -q "/tmp/%s" then echo "   tcc failed on /extras/examples/%s.c"\n\n' "$name" "$name"
+    done
+} >"${PAYLOAD}/compile_examples.sh"
+chmod +x "${PAYLOAD}/compile_examples.sh"
+
+# ------------------------------------------------------------ 6) ramdisk
 echo "== staging the payload ..."
 mkdir -p "${PAYLOAD}/fonts"
 cp -f "${QEDIT_BUILD}/qedit" "${PAYLOAD}/qedit"
@@ -150,7 +209,11 @@ if [[ ${DEBUG} == 1 ]]; then
 fi
 cat >>"${PAYLOAD}/run-qedit.sh" <<'EOS'
 echo "RUNTEST: starting qedit" > /dev/ttyS0
-/extras/qedit >> /dev/ttyS0 2>&1
+if [ -f /extras/examples/tcc_hello.c ]; then
+    /extras/qedit /extras/examples/tcc_hello.c >> /dev/ttyS0 2>&1
+else
+    /extras/qedit >> /dev/ttyS0 2>&1
+fi
 echo "RUNTEST: qedit exit=$?" > /dev/ttyS0
 EOS
 chmod +x "${PAYLOAD}/run-qedit.sh"
@@ -159,7 +222,7 @@ echo "== building the initramfs ..."
 OUT="${RAMDISK}" AUTOSTART=/extras/run-qedit.sh \
     "${REPO_ROOT}/qt5-toaru/scripts/make-dyn-ramdisk.sh"
 
-# ------------------------------------------------------------ 6) VM
+# ------------------------------------------------------------ 7) VM
 if [[ ${STOP} == 1 ]]; then
     "${VM}" stop >/dev/null 2>&1 || true
 fi

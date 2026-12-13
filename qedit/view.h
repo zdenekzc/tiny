@@ -68,6 +68,7 @@ private :
     QMenu * viewMenu;
     QMenu * runMenu;
     QMenu * demoMenu;
+    QMenu * examplesMenu;
     QMenu * tabsMenu;
     QMenu * jumpMenu;
 
@@ -170,6 +171,9 @@ public:
 
     void addDemo (QString file_name, const char * note = NULL);
     void addDemoSeparator ();
+
+    void addExample (QString file_name);
+    void runExampleFile (QString file_name);
 
     Tree * getTree () override { return tree; }
     Tree * getClasses () override  { return classes; }
@@ -310,6 +314,8 @@ public slots:
     void runShell ();
 
     void openDemo ();
+    void runExample ();
+    void runCurrentFile ();
 
     void openJsonFile ();
     void saveJsonFile ();

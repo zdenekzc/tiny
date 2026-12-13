@@ -62,6 +62,10 @@ if [ -d "$PAYLOAD" ]; then
     echo "== copying payload $PAYLOAD into /extras"
     mkdir -p "$TMP/root/extras"
     cp -a "$PAYLOAD"/. "$TMP/root/extras/"
+    # Same PATH links as mc-toaru/mkiso.sh: the binaries stay in /extras.
+    [ -f "$TMP/root/extras/mc" ] && ln -sf /extras/mc "$TMP/root/bin/mc"
+    [ -f "$TMP/root/extras/tcc/bin/tcc" ] && ln -sf /extras/tcc/bin/tcc "$TMP/root/bin/tcc"
+    true
 fi
 if [ -n "${AUTOSTART:-}" ]; then
     echo "== autostarting $AUTOSTART in the graphical session"

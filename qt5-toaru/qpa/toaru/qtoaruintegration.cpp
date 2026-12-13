@@ -20,6 +20,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <unistd.h>
 
 extern "C" {
@@ -160,6 +161,9 @@ void QToaruIntegration::initialize()
 {
     int fd = m_server ? fileno(m_server->sock) : -1;
     if (fd >= 0) {
+        // Do not let child processes inherit the compositor connection: qedit
+        // runs tcc and the compiled examples with fork/exec.
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
         m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read);
         QObject::connect(m_notifier, &QSocketNotifier::activated, m_notifier,
                          [this](int) { processEvents(); });

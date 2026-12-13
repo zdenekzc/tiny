@@ -202,13 +202,18 @@
 #include <QObject>
 
 #include <QDir>
+#include <QFile>
+#include <QStringList>
 #include <QStandardItem>
 
 #include <QProcess>
 #include <QLibrary>
 
 #include <sys/stat.h> // mkdir
+#include <sys/wait.h>  // waitpid for the Examples menu
 #include <unistd.h> //sleep
+#include <errno.h>
+#include <string.h>
 
 #include <iostream>
 #include "inf.h" // set_error_handlers
@@ -321,6 +326,17 @@ void Window::addDemo (QString file_name, const char * note)
 void Window::addDemoSeparator ()
 {
     demoMenu->addSeparator ();
+}
+
+void Window::addExample (QString file_name)
+{
+    QFileInfo fi (file_name);
+    QAction * act = new QAction (fi.fileName (), examplesMenu);
+    act->setData (file_name);
+    act->setToolTip (file_name);
+    act->setStatusTip (file_name);
+    QObject::connect (act, SIGNAL(triggered ()), this, SLOT (runExample ()));
+    examplesMenu->addAction (act);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -607,6 +623,27 @@ Window::Window (WindowIfc * parent) :
    demoMenu->setToolTipsVisible (true);
    #endif
 
+   /* Examples Menu */
+
+   examplesMenu = menuBar()->addMenu ("&Examples");
+   {
+      QByteArray examples_env = qgetenv ("QEDIT_EXAMPLES");
+      QString examples_dir = examples_env.isEmpty ()
+            ? QString ("/extras/examples")
+            : QString::fromLocal8Bit (examples_env.constData ());
+      QDir examples (examples_dir);
+      if (examples.exists ())
+      {
+         QStringList files = examples.entryList (QStringList () << "*.c", QDir::Files, QDir::Name);
+         int cnt = files.size ();
+         for (int inx = 0; inx < cnt; inx ++)
+            addExample (examples.absoluteFilePath (files [inx]));
+         if (cnt > 0)
+            examplesMenu->addSeparator ();
+      }
+      addMenuItem (examplesMenu, "Compile and Run Current File (tcc)",
+                   this, SLOT (runCurrentFile ()), "F5");
+   }
 
    /* Tabs Menu */
 
@@ -2587,6 +2624,123 @@ void Window::openDemo ()
        QString file_name = "../input/" + act->text ();
        openEditor (file_name);
    }
+}
+
+/* ---------------------------------------------------------------------- */
+
+/* Run a program with fork/execve and capture stdout+stderr.  ToaruOS's esh
+   has no "&&" and Qt's QProcess/forkfd is unreliable there, so the Examples
+   menu does the two steps itself.  The examples are short-lived console
+   programs; the GUI thread waits in read() while they run. */
+static bool runProgramCapture (const QString &program, const QStringList &args, QString &output)
+{
+   int fds [2];
+   if (pipe (fds) != 0)
+   {
+      output = "pipe: " + QString (strerror (errno));
+      return false;
+   }
+
+   pid_t pid = fork ();
+   if (pid < 0)
+   {
+      close (fds [0]);
+      close (fds [1]);
+      output = "fork: " + QString (strerror (errno));
+      return false;
+   }
+
+   if (pid == 0)
+   {
+      close (fds [0]);
+      dup2 (fds [1], STDOUT_FILENO);
+      dup2 (fds [1], STDERR_FILENO);
+      close (fds [1]);
+
+      QList <QByteArray> enc;
+      enc << QFile::encodeName (program);
+      int len = args.size ();
+      for (int inx = 0; inx < len; inx ++)
+         enc << QFile::encodeName (args [inx]);
+
+      char ** argv = new char * [len + 2];
+      for (int inx = 0; inx <= len; inx ++)
+         argv [inx] = enc [inx].data ();
+      argv [len + 1] = NULL;
+
+      execv (enc [0].constData (), argv);
+      fprintf (stderr, "exec %s: %s\n", enc [0].constData (), strerror (errno));
+      _exit (127);
+   }
+
+   close (fds [1]);
+   QByteArray data;
+   char buffer [512];
+   ssize_t got;
+   while ((got = read (fds [0], buffer, sizeof (buffer))) > 0)
+      data.append (buffer, int (got));
+   close (fds [0]);
+
+   int status = 0;
+   waitpid (pid, &status, 0);
+   output = QString::fromLocal8Bit (data);
+   return WIFEXITED (status) && WEXITSTATUS (status) == 0;
+}
+
+void Window::runExampleFile (QString file_name)
+{
+   if (file_name == "")
+      return;
+
+   openEditor (file_name);
+
+   /* The guest tcc carries its own sysroot (CONFIG_TCCDIR=/extras/tcc); on
+      the host the plain "tcc" from PATH is used for testing. */
+   QString compiler = "/extras/tcc/bin/tcc";
+   if (!QFileInfo (compiler).exists ())
+      compiler = "tcc";
+
+   QString program = "/tmp/qedit-" + QFileInfo (file_name).completeBaseName ();
+
+   info->clear ();
+   info->append ("$ " + compiler + " -o " + program + " " + file_name);
+
+   QString compiler_output;
+   QStringList compiler_args;
+   compiler_args << "-o" << program << file_name;
+
+   if (!runProgramCapture (compiler, compiler_args, compiler_output))
+   {
+      if (compiler_output != "")
+         info->append (compiler_output);
+      info->append ("compile failed");
+      return;
+   }
+
+   if (compiler_output != "")
+      info->append (compiler_output);
+
+   info->append ("$ " + program);
+
+   QString program_output;
+   bool ok = runProgramCapture (program, QStringList (), program_output);
+   if (program_output != "")
+      info->append (program_output);
+   info->append (ok ? "exit 0" : "program failed");
+}
+
+void Window::runExample ()
+{
+   QAction * act = dynamic_cast <QAction *> (sender ());
+   if (act != nullptr)
+      runExampleFile (act->data ().toString ());
+}
+
+void Window::runCurrentFile ()
+{
+   QString file_name = getCurrentFileName ();
+   if (file_name != "")
+      runExampleFile (file_name);
 }
 
 /* ---------------------------------------------------------------------- */

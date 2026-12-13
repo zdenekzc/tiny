@@ -270,6 +270,28 @@ creates `/home/local/.tutorial-shown` in the ramdisk so the welcome dialog
 does not cover the visible session (the tutorial was already disabled in the
 Qt test ramdisk).
 
+## Running qedit and the examples in ToaruOS
+
+```sh
+./tests/run-qt5.sh
+```
+
+builds the shared Qt, the QPA plugin and qedit, packs them together with the
+same guest toolchain payload as `tests/run-toaru.sh` — TinyCC
+(`/extras/tcc`), mini-commander (`/extras/mc`) and the example sources in
+`/extras/examples` — into `_build/qt5-dyn-ramdisk.tgz`, and boots ToaruOS
+with qedit started on `tcc_hello.c`.  `tcc` and `mc` are also on PATH as
+`/bin/tcc` and `/bin/mc`.
+
+qedit has an **Examples** menu listing the `*.c` files found in
+`/extras/examples` (override the directory with `QEDIT_EXAMPLES`).  Choosing
+an entry opens the source and compiles/runs it with `/extras/tcc/bin/tcc`,
+showing the compiler and program output in the Info pane; **F5** does the
+same for the file in the current tab.  The run uses `fork`/`execv` directly
+(ToaruOS's esh has no `&&`, and Qt's `QProcess`/forkfd does not work reliably
+in the guest), and the QPA plugin sets `FD_CLOEXEC` on the Yutani socket so
+child processes do not inherit the compositor connection.
+
 ## Building
 
 ```sh

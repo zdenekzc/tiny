@@ -226,7 +226,12 @@ int main (int argc, char * argv [])
     // w.info->append ("info line");
     // w.runCmm ();
 
-    w.openEditor ("../input/example.c"); // cecko: ../input (tests/examples/classes.cc)
+    /* qedit [FILE]: open the file given on the command line (the ToaruOS
+       launcher uses this to start on /extras/examples/tcc_hello.c). */
+    if (args.size () == 2 && !args [1].startsWith ("--"))
+        w.openEditor (args [1]);
+    else
+        w.openEditor ("../input/example.c"); // cecko: ../input (tests/examples/classes.cc)
     // w.openEditor ("../input/example-library.cc");
     // w.openEditor ("../input/example-qt.cc");
     // w.openEditor ("../input/example-qt-interpreter.cc");
