@@ -30,6 +30,12 @@ WORK=$OUT/src
 PATCH=$HERE/patches/mc-toaru.patch
 ELFPAD=$TOP/scripts/toaru-elfpad.py
 
+# The port patch was generated against this upstream commit and applies to it
+# exactly.  Newer snapshots (the Nov 2026 archive-browser/editor commits) add
+# code that needs further porting, so pin the sources like scripts/mktcc.sh
+# pins TinyCC.  MC_COMMIT=0 disables the pin.
+MC_COMMIT=${MC_COMMIT:-f5024ed4bdee4645a906e2526115defd2f2415f9}
+
 die() { echo "error: $*" >&2; exit 1; }
 [[ -x $TCC ]] || die "missing cross compiler $TCC — run ../scripts/mktcc.sh"
 [[ -d $SYSROOT/include ]] || die "missing sysroot $SYSROOT — run ../scripts/mktcc.sh"
@@ -42,12 +48,30 @@ check() {  # image format per the ToaruOS loader requirements
     python3 -I "$ELFPAD" --check "$1" || die "bad image format $1"
 }
 
+pin() {  # check out MC_COMMIT in a git clone (fetching history if needed)
+    [[ -n $MC_COMMIT && $MC_COMMIT != 0 ]] || return 0
+    local have
+    have=$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)
+    [[ $have == "$MC_COMMIT" ]] && return 0
+    if ! git -C "$SRC" cat-file -e "${MC_COMMIT}^{commit}" 2>/dev/null; then
+        if [[ $(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null) == true ]]; then
+            git -C "$SRC" fetch --unshallow origin || die "git fetch --unshallow $SRC"
+        else
+            git -C "$SRC" fetch origin || die "git fetch $SRC"
+        fi
+    fi
+    git -C "$SRC" checkout --detach "$MC_COMMIT" > /dev/null \
+        || die "cannot check out mini-commander $MC_COMMIT in $SRC"
+    echo "pinned mini-commander to ${MC_COMMIT:0:7}"
+}
+
 stage() {  # _build/output/src = clean sources + our patch, from scratch every time
     [[ -d $SRC ]] || die "missing miniCommander sources: $SRC (SRC=/path)"
     rm -rf "$WORK"; mkdir -p "$WORK"
     # Always from HEAD, not from the working tree: it may have changes already applied
     # (and git apply would then fail). The patch in patches/ is the only carrier of the port.
     if git -C "$SRC" rev-parse --git-dir > /dev/null 2>&1; then
+        pin
         git -C "$SRC" archive HEAD | tar x -C "$WORK" || die "git archive $SRC"
     else
         (cd "$SRC" && tar cf - --exclude=.git .) | (cd "$WORK" && tar xf -) || die "copy of sources"
@@ -55,7 +79,11 @@ stage() {  # _build/output/src = clean sources + our patch, from scratch every t
     if [[ -f $PATCH ]]; then
         # patch(1), not "git apply": _build/output/ is inside the project repository
         # and git apply silently skips files that .gitignore matches.
-        (cd "$WORK" && patch -p1 -s < "$PATCH") || die "patch $PATCH failed to apply"
+        # --batch never stops at a prompt; --no-backup-if-mismatch stops patch
+        # from dropping *.orig files into the tree (an older patch even carried
+        # an init.c.orig "file" and collided with such a backup).
+        (cd "$WORK" && patch -p1 -s --batch --no-backup-if-mismatch < "$PATCH") \
+            || die "patch $PATCH failed to apply"
         echo "applied patch: $(basename "$PATCH")"
     else
         echo "warning: without patch $PATCH — original sources"
