@@ -149,7 +149,6 @@
    #endif
 #endif
 
-#include "instr-asm.h"
 #ifdef USE_ASM_JIT
 #endif
 

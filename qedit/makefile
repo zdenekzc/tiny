@@ -1,12 +1,13 @@
 # makefile - qedit (editor from qview) for the host Linux, Qt 5
 #
 #   make            # qedit.bin (editor, no C-- compiler)
-#   make USE_CMM=1  # qedit.bin with the C-- integration (qt-headers support tree)
+#   make USE_CMM=1  # qedit.bin with C-- integration (requires TOP=/path/to/compiler)
 #
-# The GUI sources are here; the support files stay in the qt-headers tree
-# (ifc.h, opt, code-utils, the utils and - with USE_CMM - libcmm).
+# The GUI sources and the compiler-independent support files are in this tree.
+# USE_CMM additionally needs the compiler tree; plain qedit has no external
+# source-tree dependency.
 
-TOP = /abc/qt-headers
+TOP ?= $(CURDIR)/support
 BUILD = ../_build/qedit
 
 CXX = g++

@@ -5,13 +5,12 @@
 #   mkdir -p ../_build/qedit-toaru && cd ../_build/qedit-toaru
 #   TOARU_QT_BIN=../../qt5-toaru/hybrid \
 #   TOARU_SYSROOT=../../_build/qt5-sysroot \
-#   TOARU_GCC_LOCAL=/abc/tiny/_library/gcc_local \
-#   LD_LIBRARY_PATH=/abc/tiny/_library/gcc_local/x86_64-pc-linux-gnu/x86_64-pc-toaru/lib:/abc/tiny/_library/gcc_local/lib \
+#   TOARU_GCC_LOCAL=../../_build/gcc_local \
+#   LD_LIBRARY_PATH=../../_build/gcc_local/x86_64-pc-linux-gnu/x86_64-pc-toaru/lib:../../_build/gcc_local/lib \
 #   ../../_build/qt5-build-shared/bin/qmake -spec ../../_build/qt5-src/qtbase/mkspecs/linux-toaru-g++-dyn ../../qedit/qedit.pro
 #   make -j4
 #
-# The support files (ifc.h, opt, code-utils, utils) stay in the qt-headers
-# tree, like in the Linux makefile.
+# The support files (ifc.h, opt, code-utils, utils) are bundled in support/.
 
 QT = core gui widgets
 CONFIG += console c++11
@@ -20,9 +19,9 @@ TARGET = qedit
 
 DEFINES += USE_AREA USE_FILES USE_GREP
 
-QH = /abc/qt-headers
+QH = $$PWD/support
 
-INCLUDEPATH += $$PWD $$QH/qview $$QH/utils $$QH/gram $$QH/cmm $$QH/cminirt
+INCLUDEPATH += $$PWD $$QH/qview $$QH/utils
 
 SOURCES += \
     view-main.cc \

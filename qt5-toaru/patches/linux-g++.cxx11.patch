@@ -1,0 +1,10 @@
+--- a/mkspecs/linux-g++/qmake.conf
++++ b/mkspecs/linux-g++/qmake.conf
+@@ -9,5 +9,8 @@
+ include(../common/linux.conf)
+ include(../common/gcc-base-unix.conf)
+ include(../common/g++-unix.conf)
++# GCC 15+ defaults to C++20, where qmake's `requires` variable is a keyword.
++QMAKE_CXXFLAGS          += -std=gnu++11
++
+ load(qt_config)

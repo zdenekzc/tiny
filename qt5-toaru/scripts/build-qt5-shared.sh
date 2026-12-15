@@ -53,10 +53,12 @@ apply "$HERE/patches/harfbuzz-ng.qsort-std.patch"
 apply "$HERE/patches/src.pro.subset.patch"
 apply "$HERE/patches/generic.no-tuiotouch.patch"
 apply "$HERE/patches/qminimal.freetype-fonts.patch"
+# The bootstrap qmake uses linux-g++, not the ToaruOS mkspec above.
+apply "$HERE/patches/linux-g++.cxx11.patch"
 
 mkdir -p "$QTB"
 cd "$QTB"
-if [ ! -f Makefile ]; then
+if [ ! -f Makefile ] || [ ! -x bin/qmake ]; then
    "$QT_SRC/configure" \
       -opensource -confirm-license -release -shared \
       -xplatform linux-toaru-g++-dyn \

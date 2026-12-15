@@ -124,6 +124,9 @@ the Qt 5 sources need but ToaruOS does not ship (`sys/mman.h` flags,
   allocate TLS for shared objects correctly; qlogging's `thread_local` flag
   becomes a plain `static bool` (the event loop is single-threaded for
   logging purposes here).
+* `patches/linux-g++.cxx11.patch` — build the bootstrap qmake as C++11;
+  current host GCC defaults to C++20, where its `requires` variable is a
+  keyword.
 * `patches/harfbuzz-ng.qsort-std.patch` — bundled HarfBuzz-ng calls
   `::qsort`; in a shared Qt that resolves to the broken ToaruOS libc qsort
   (pivot copy → endless loop on HarfBuzz's compare).  The patch uses

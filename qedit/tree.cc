@@ -3,10 +3,13 @@
 
 #include "tree.h"
 
-#include "grammar.h"
-#include "gram_data.h"
+#if defined(USE_CMM) || defined(USE_GRAM)
+   #include "grammar.h"
+   #include "gram_data.h"
+#endif
 
 #include "code-utils.h"
+#include "textio.h"
 #include "edit.h"
 #include "prop.h"
 
@@ -564,7 +567,6 @@ void Navigator::showEditorTree (QTreeWidgetItem * branch)
        int fileInx = recallFileIndex (win->getEditorFileName (edit).toStdString ());
 
        QHash < QString , TreeItem * > tree_nodes;
-       CmmScope * global_scope = win->getEditorScope ();
 
        QTextBlock block = edit->document()->firstBlock();
        while (block.isValid ())
