@@ -259,6 +259,26 @@ emulated Bochs/QEMU VGA itself.  On video hardware without such a kernel
 driver the framebuffer has to come from the bootloader (VBE or UEFI GOP), so
 there the ISO/bootloader path remains the right choice.
 
+## Complete ToaruOS built with TinyCC
+
+`tests/build-toaru-tcc.sh` is a separate build of the **entire x86-64 ToaruOS
+2.3.2** with TinyCC, rather than the stock ISO plus a TinyCC payload. It builds
+the kernel, libc, libraries, Kuroko/bim, all applications, `ld.so` and modules,
+then checks a headless boot with `uname`, `ps`, `hello` and `esh -v`.
+
+```sh
+./tests/build-toaru-tcc.sh                 # build, verify, leave a headless VM running
+RUN=0 ./tests/build-toaru-tcc.sh           # build only
+DEMO=0 ./tests/build-toaru-tcc.sh          # build and start without the smoke test
+VISIBLE=1 HEADLESS=0 ./tests/build-toaru-tcc.sh  # open the graphical session
+```
+
+Outputs are `_build/toaru-kernel-tcc/kernel.mb` and
+`_build/toaru-userland-tcc/ramdisk.igz`. No ToaruOS C is compiled with GCC;
+GNU binutils handles assembly, archives and linker scripts. See
+[`toaruos-tcc/README.md`](toaruos-tcc/README.md) for the compatibility patches
+and manual VM commands.
+
 ## Optional environment variables
 
 | Variable | Meaning |
@@ -275,7 +295,8 @@ The same variables can be passed to `scripts/toaru-vm.sh start`.
 
 ```
 tiny/
-├─ tests/build-toaru.sh      # one-click: download, build, run
+├─ tests/build-toaru.sh      # one-click: stock ToaruOS + payload, build, run
+├─ tests/build-toaru-tcc.sh  # complete ToaruOS kernel + userland built by TinyCC
 ├─ tests/bench-boot.sh     # ISO vs -kernel/-initrd boot timing
 ├─ tests/examples/*.c      # sample programs (copied to /extras/examples)
 ├─ tests/gcc/hello.c       # program built by the host gcc (into /extras)
@@ -310,6 +331,7 @@ tiny/
 │   ├─ ui.c / dialogs.c    # mini-commander-style ncurses interface
 │   ├─ toaru/ + build-toaru.sh   # guest compat layer and cross build
 │   └─ tests/              # model tests and pseudo-terminal smoke tests
+├─ toaruos-tcc/             # TinyCC-only ToaruOS build scripts, patches, runtime
 ├─ toaruos-ext2-sparse-bug.md  # ext2 sparse-file bug report (upstream is archived)
 ├─ _import/                # downloads: ISO, sources, clones, tarballs (safe to delete)
 │   ├─ download/           # image.iso, toaruos-src, tinycc, netsurf tarballs

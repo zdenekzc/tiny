@@ -1,0 +1,84 @@
+# Complete x86-64 ToaruOS built with TinyCC
+
+This directory contains the TinyCC-only C build of ToaruOS 2.3.2. Use the
+repository-level entry point:
+
+```sh
+./tests/build-toaru-tcc.sh                 # build, verify, leave a headless VM running
+RUN=0 ./tests/build-toaru-tcc.sh           # build only
+DEMO=0 ./tests/build-toaru-tcc.sh          # build and start without the smoke test
+VISIBLE=1 HEADLESS=0 ./tests/build-toaru-tcc.sh  # then open the graphical session
+```
+
+The entry point downloads the ToaruOS ISO/source checkout and builds the cross
+TinyCC through `scripts/mktcc.sh` when they are missing. The cached checkout in
+`_import/download/` is never patched. Each build uses a disposable source copy
+under `_build/`.
+
+## Outputs
+
+```text
+_build/toaru-kernel-tcc/kernel.mb
+_build/toaru-kernel-tcc/misaka-kernel.64
+_build/toaru-kernel-tcc/ramdisk.tgz          # stock control userland
+_build/toaru-userland-tcc/ramdisk.igz        # complete TinyCC userland
+_build/toaru-userland-tcc/ramdisk.tgz        # uncompressed form
+_build/toaru-userland-tcc/summary.txt
+```
+
+To start the result manually:
+
+```sh
+KERNEL="$PWD/_build/toaru-kernel-tcc/kernel.mb" \
+INITRD="$PWD/_build/toaru-userland-tcc/ramdisk.igz" \
+WORK="$PWD/_build/toaruos-tcc-vm" \
+VISIBLE=0 HEADLESS=1 ./scripts/toaru-vm.sh start
+```
+
+Stop that VM with the same `WORK` and `./scripts/toaru-vm.sh stop`.
+
+## What is built
+
+All ToaruOS C is compiled by `x86_64-toaru-tcc`:
+
+- 57 kernel C sources;
+- 167 libc sources;
+- 33 sources from `lib/`;
+- 42 Kuroko library/module sources, the interpreter and bim;
+- 143 applications;
+- `linker.c`;
+- 16 x86-64 modules.
+
+Applications are statically linked against the newly built `libc.a`,
+`libtoaru.a` and `libkuroko.a`. The final userland ramdisk does not take
+application binaries from the release ISO. GNU `as`, `ld`, `ar` and `ranlib`
+handle assembly, the two linker scripts and archives. Host GCC is used by
+`mktcc.sh` to build TinyCC itself, not to compile ToaruOS.
+
+## Compatibility changes
+
+`patch-kernel.py` replaces GCC inline assembly and builtins with the helpers in
+`kernel-rt-x86_64.S`, prepares the x87/SSE startup state and generates the
+required header definitions. `ap-bootstrap-x86_64.S` contains the AP startup
+code that cannot be expressed as TinyCC C.
+
+The patched module loader accepts TinyCC's `R_X86_64_PLT32` and
+`R_X86_64_GOTPCREL` relocations. Undefined calls receive a nearby absolute-jump
+trampoline through caller-saved `r11`. Converting those calls directly to PC32
+would overflow: modules start at `0xffffffff80000000`, while this kernel is
+linked near 1 MiB.
+
+`patch-userland.py` selects the existing scalar `NO_SSE` paths, moves nested
+comparators to file scope, replaces unsupported C constructs and supplies x87
+and setjmp helpers in `libc-rt-x86_64.S`. In `esh`, `qsort(commands, ...)`
+avoids TinyCC's incorrect `&VLA` result (the address of a local pointer slot
+instead of the array storage). The original libc quicksort remains in use.
+`patch-kuroko.py` handles the compiler-version macro, the `clz` builtin-name
+collision and bim's UTF-32 literal.
+
+## Verification
+
+`tests/build-toaru-tcc.sh` boots the resulting kernel and complete ramdisk in a
+headless QEMU VM, waits for `root@livecd` and checks `uname -a`, `ps`, `hello`
+and `esh -v`. Startup modules must load without relocation errors or a kernel
+panic. The graphical session can then be started with `VISIBLE=1 HEADLESS=0`.
