@@ -56,8 +56,9 @@ this layout to the ramdisk:
 
 `/bin/mc`, `/bin/tcc` and `/bin/tiny-ide` are symlinks to those payload files.
 The `/extras/tcc` sysroot is the same one used by `run-toaru.sh`; it is separate
-from the newly compiled system libc. Files from the repository's `user/`
-directory are copied into `/extras` as well.
+from the newly compiled system libc. Payload files belong to UID/GID 1000
+(`local`), so the graphical user can edit the examples. Files from the
+repository's `user/` directory are copied into `/extras` as well.
 
 ## What is built
 

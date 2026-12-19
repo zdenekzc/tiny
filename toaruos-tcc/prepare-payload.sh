@@ -138,7 +138,8 @@ python3 -I - "$RAMDISK" "$PUSH" <<'PY'
 import os, sys, tarfile
 ramdisk, payload = sys.argv[1:]
 def filt(ti):
-    ti.uid = ti.gid = 0
+    # Match run-toaru.sh: the local user can edit examples and other payload.
+    ti.uid = ti.gid = 1000
     return ti
 with tarfile.open(ramdisk, 'a') as tf:
     tf.add(payload, arcname='extras', filter=filt)
