@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # build-toaru-tcc.sh — build the complete x86-64 ToaruOS 2.3.2 with TinyCC.
 #
-#   ./tests/build-toaru-tcc.sh       # build, verify a headless boot, leave it running
+#   ./tests/build-toaru-tcc.sh       # build, verify headless, open the graphical session
 #   RUN=0 ./tests/build-toaru-tcc.sh # build only (no QEMU)
 #   DEMO=0 ./tests/build-toaru-tcc.sh # build and start without the smoke test
-#   VISIBLE=1 HEADLESS=0 ./tests/build-toaru-tcc.sh
-#                                    # verify headless, then open the graphical session
+#   VISIBLE=0 HEADLESS=1 ./tests/build-toaru-tcc.sh
+#                                    # verify headless, leave a headless VM running
 #
 # All ToaruOS C sources are compiled by _build/tcc-toaru/bin/x86_64-toaru-tcc:
 # the kernel, libc, libraries, Kuroko/bim, applications, ld.so and modules.
@@ -33,8 +33,8 @@ INITRD="$BUILD/toaru-userland-tcc/ramdisk.igz"
 VM="$REPO_ROOT/scripts/toaru-vm.sh"
 RUN=${RUN:-1}
 DEMO=${DEMO:-1}
-VISIBLE=${VISIBLE:-0}
-HEADLESS=${HEADLESS:-1}
+VISIBLE=${VISIBLE:-1}
+HEADLESS=${HEADLESS:-0}
 FINAL_VISIBLE=$VISIBLE
 FINAL_HEADLESS=$HEADLESS
 (( RUN == 0 )) && DEMO=0
@@ -139,7 +139,11 @@ if (( RUN )); then
     "$VM" start || die "starting ToaruOS"
     echo "== ToaruOS is running (WORK=$WORK)"
     echo "   serial log:  $WORK/out.log"
-    echo "   commands:    WORK=$WORK $VM send 'uname -a'"
+    if (( FINAL_HEADLESS )); then
+        echo "   commands:    WORK=$WORK $VM send 'uname -a'"
+    else
+        echo "   display:     graphical QEMU window (live-session)"
+    fi
     echo "   stop:        WORK=$WORK $VM stop"
 else
     echo "== build complete (RUN=0):"

@@ -37,7 +37,11 @@ for t in "$AS" "$LD" python3 gzip; do command -v "$t" >/dev/null 2>&1 || die "mi
 mkdir -p "$B"
 if [ ! -f "$SRC/libc/main.c" ] || ! grep -q __tcc_x87_round "$SRC/libc/arch/x86_64/math.c" 2>/dev/null ||
    ! grep -q 'case R_X86_64_PLT32' "$SRC/kernel/misc/elf64.c" 2>/dev/null ||
-   ! grep -q 'qsort(commands, shell_commands_len' "$SRC/apps/esh.c" 2>/dev/null; then
+   ! grep -q 'qsort(commands, shell_commands_len' "$SRC/apps/esh.c" 2>/dev/null ||
+   ! grep -q 'Static builds carry the image decoders' "$SRC/lib/graphics.c" 2>/dev/null ||
+   ! grep -q 'constr != _libc_init' "$SRC/libc/main.c" 2>/dev/null ||
+   ! grep -q 'Statically linked widgets from libtoaru.a' "$SRC/apps/panel.c" 2>/dev/null ||
+   ! grep -q '(void \*)_yutani_tmp_ ## LINE' "$SRC/base/usr/include/toaru/yutani-internal.h" 2>/dev/null; then
    rm -rf "$SRC"
    cp -a "$TOP/_import/download/toaruos-src" "$SRC"
    python3 "$TOP/toaruos-tcc/patch-kernel.py" "$SRC" > "$B/patch-kernel.log" ||

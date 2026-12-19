@@ -40,6 +40,137 @@ for rel in ("lib/graphics.c", "lib/jpeg.c"):
     patch(rel, "#include <xmmintrin.h>",
           "#if !defined(NO_SSE) && defined(__x86_64__)\n#include <xmmintrin.h>\n#endif")
 
+# Static archives can place the icon-cache and menu constructors before libc's
+# own constructor. They use stdio immediately, so initialize libc explicitly
+# before walking .ctors, and skip its second invocation at its original slot.
+patch("libc/main.c", """		if (!__libc_init_called) {
+			extern uintptr_t __init_array_start __attribute__((weak));
+			extern uintptr_t __init_array_end __attribute__((weak));
+			for (uintptr_t * constructor = &__init_array_start; constructor < &__init_array_end; ++constructor) {
+				void (*constr)(void) = (void*)*constructor;
+				constr();
+			}
+		}""",
+"""		if (!__libc_init_called) {
+			_libc_init();
+			extern uintptr_t __init_array_start __attribute__((weak));
+			extern uintptr_t __init_array_end __attribute__((weak));
+			for (uintptr_t * constructor = &__init_array_start; constructor < &__init_array_end; ++constructor) {
+				void (*constr)(void) = (void*)*constructor;
+				if (constr != _libc_init) constr();
+			}
+		}""")
+
+# These applications are statically linked, so dlopen cannot supply the JPEG
+# and PNG decoders. Register the copies already linked into libtoaru.a directly.
+patch("lib/graphics.c", """int load_sprite_tga(sprite_t *, FILE*);
+int check_sprite_tga(FILE*);
+
+static void _load_format_libraries() {
+
+	/* Load the integrated ones so they are checked last */
+	add_lib("tga", load_sprite_tga, check_sprite_tga);
+	add_lib("bmp", load_sprite_bmp, check_sprite_bmp);
+""",
+"""int load_sprite_tga(sprite_t *, FILE*);
+int check_sprite_tga(FILE*);
+int load_sprite_png(sprite_t *, FILE*);
+int check_sprite_png(FILE*);
+int load_sprite_jpeg(sprite_t *, FILE*);
+int check_sprite_jpeg(FILE*);
+
+static void _load_format_libraries() {
+
+	/* Load the integrated ones so they are checked last */
+	add_lib("tga", load_sprite_tga, check_sprite_tga);
+	add_lib("bmp", load_sprite_bmp, check_sprite_bmp);
+	/* Static builds carry the image decoders in the same executable. */
+	add_lib("jpeg", load_sprite_jpeg, check_sprite_jpeg);
+	add_lib("png", load_sprite_png, check_sprite_png);
+""")
+
+# These two allocation macros use a VLA. As with esh's commands array, TinyCC
+# takes &VLA as the address of a local pointer slot rather than the array data.
+# Array decay produces the correct message address for both clients and the
+# compositor (including advertisement replies and their sentinel).
+patch("base/usr/include/toaru/yutani-internal.h",
+      "#define yutani_msg_buildx_window_advertise_alloc(out, length) char _yutani_tmp_ ## LINE [sizeof(struct yutani_message) + sizeof(struct yutani_msg_window_advertise) + length]; yutani_msg_t * out = (void *)&_yutani_tmp_ ## LINE;",
+      "#define yutani_msg_buildx_window_advertise_alloc(out, length) char _yutani_tmp_ ## LINE [sizeof(struct yutani_message) + sizeof(struct yutani_msg_window_advertise) + length]; yutani_msg_t * out = (void *)_yutani_tmp_ ## LINE;")
+patch("base/usr/include/toaru/yutani-internal.h",
+      "#define yutani_msg_buildx_clipboard_alloc(out, length) char _yutani_tmp_ ## LINE [sizeof(struct yutani_message) + sizeof(struct yutani_msg_clipboard)+length]; yutani_msg_t * out = (void *)&_yutani_tmp_ ## LINE;",
+      "#define yutani_msg_buildx_clipboard_alloc(out, length) char _yutani_tmp_ ## LINE [sizeof(struct yutani_message) + sizeof(struct yutani_msg_clipboard)+length]; yutani_msg_t * out = (void *)_yutani_tmp_ ## LINE;")
+
+# The panel widgets and the default fancy decoration theme are also already in
+# libtoaru.a. Static executables can not load their .so variants with dlopen.
+patch("lib/decorations.c", "void init_decorations() {",
+      "extern void decor_init(void);\n\nvoid init_decorations() {")
+patch("lib/decorations.c", """	if (!theme || !strcmp(theme, "simple")) {
+		initialize_simple();
+	} else {""",
+"""	if (!theme || !strcmp(theme, "simple")) {
+		initialize_simple();
+	} else if (!strcmp(theme, "fancy")) {
+		decor_init();
+		return;
+	} else {""")
+patch("apps/panel.c", """	/* Initialize requested widgets */
+	const char * widgets_to_load[] = {
+		"appmenu",
+		"windowlist",
+		"volume",
+		"network",
+		"weather",
+		"date",
+		"clock",
+		"logout",
+		NULL
+	};
+
+	for (const char ** widget = widgets_to_load; *widget; widget++) {
+		char lib_name[200];
+		char func_name[200];
+
+		snprintf(lib_name, 200, "libtoaru_panel_%s.so", *widget);
+		snprintf(func_name, 200, "widget_init_%s", *widget);
+
+		void * lib = dlopen(lib_name, 0);
+		if (!lib) {
+			fprintf(stderr, "panel: failed to load widget '%s'\\n", *widget);
+		} else {
+			void (*widget_init)(void) = dlsym(lib, func_name);
+			if (!widget_init) {
+				fprintf(stderr, "panel: failed to initialize widget '%s'\\n", *widget);
+			} else {
+				widget_init();
+			}
+		}
+	}
+""",
+"""	/* Statically linked widgets from libtoaru.a. */
+	extern struct PanelWidget * widget_init_appmenu(void);
+	extern struct PanelWidget * widget_init_windowlist(void);
+	extern struct PanelWidget * widget_init_volume(void);
+	extern struct PanelWidget * widget_init_network(void);
+	extern struct PanelWidget * widget_init_weather(void);
+	extern struct PanelWidget * widget_init_date(void);
+	extern struct PanelWidget * widget_init_clock(void);
+	extern struct PanelWidget * widget_init_logout(void);
+	struct PanelWidget * (*widgets_to_load[])(void) = {
+		widget_init_appmenu,
+		widget_init_windowlist,
+		widget_init_volume,
+		widget_init_network,
+		widget_init_weather,
+		widget_init_date,
+		widget_init_clock,
+		widget_init_logout,
+		NULL
+	};
+	for (struct PanelWidget * (**widget)(void) = widgets_to_load; *widget; widget++) {
+		(*widget)();
+	}
+""")
+
 # TinyCC has no GCC nested functions. The comparators capture nothing, so make
 # them ordinary file-static functions.
 patch("apps/file-browser.c", "static void load_directory(const char * path, int modifies_history) {",

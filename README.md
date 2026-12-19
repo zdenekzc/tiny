@@ -267,10 +267,10 @@ the kernel, libc, libraries, Kuroko/bim, all applications, `ld.so` and modules,
 then checks a headless boot with `uname`, `ps`, `hello` and `esh -v`.
 
 ```sh
-./tests/build-toaru-tcc.sh                 # build, verify, leave a headless VM running
+./tests/build-toaru-tcc.sh                 # build, verify, open the graphical session
 RUN=0 ./tests/build-toaru-tcc.sh           # build only
 DEMO=0 ./tests/build-toaru-tcc.sh          # build and start without the smoke test
-VISIBLE=1 HEADLESS=0 ./tests/build-toaru-tcc.sh  # open the graphical session
+VISIBLE=0 HEADLESS=1 ./tests/build-toaru-tcc.sh  # leave a headless VM running
 ```
 
 Outputs are `_build/toaru-kernel-tcc/kernel.mb` and

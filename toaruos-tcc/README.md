@@ -4,10 +4,10 @@ This directory contains the TinyCC-only C build of ToaruOS 2.3.2. Use the
 repository-level entry point:
 
 ```sh
-./tests/build-toaru-tcc.sh                 # build, verify, leave a headless VM running
+./tests/build-toaru-tcc.sh                 # build, verify, open the graphical session
 RUN=0 ./tests/build-toaru-tcc.sh           # build only
 DEMO=0 ./tests/build-toaru-tcc.sh          # build and start without the smoke test
-VISIBLE=1 HEADLESS=0 ./tests/build-toaru-tcc.sh  # then open the graphical session
+VISIBLE=0 HEADLESS=1 ./tests/build-toaru-tcc.sh  # leave a headless VM running
 ```
 
 The entry point downloads the ToaruOS ISO/source checkout and builds the cross
@@ -76,9 +76,22 @@ instead of the array storage). The original libc quicksort remains in use.
 `patch-kuroko.py` handles the compiler-version macro, the `clz` builtin-name
 collision and bim's UTF-32 literal.
 
+Static applications cannot load JPEG/PNG decoders, panel widgets or decoration
+themes with `dlopen`. The patch registers the copies already present in
+`libtoaru.a` directly, including all eight panel widgets and the fancy theme.
+It also initializes libc before walking `.ctors`: the icon-cache and menu
+constructors use stdio and may otherwise run before `_libc_init`, which made
+`panel` and `file-browser` crash before `main`. The VLA allocation macros for
+Yutani advertisements and clipboard messages use array decay instead of
+TinyCC's invalid `&VLA` address; both clients and the compositor must be rebuilt
+with the same header.
+
 ## Verification
 
 `tests/build-toaru-tcc.sh` boots the resulting kernel and complete ramdisk in a
 headless QEMU VM, waits for `root@livecd` and checks `uname -a`, `ps`, `hello`
 and `esh -v`. Startup modules must load without relocation errors or a kernel
-panic. The graphical session can then be started with `VISIBLE=1 HEADLESS=0`.
+panic. The graphical session is the default; use `VISIBLE=0 HEADLESS=1` for a
+serial-only VM. The graphical build was also checked with a QEMU `screendump`:
+the wallpaper, desktop icons, notifications, populated top panel and the
+"Welcome to ToaruOS!" tutorial window appear without PEX errors.
