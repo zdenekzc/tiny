@@ -357,3 +357,43 @@ diff --git a/arm64-link.c b/arm64-link.c
          case R_AARCH64_ADR_PREL_PG_HI21: {
              uint64_t off = (val >> 12) - (addr >> 12);
  #ifdef TCC_TARGET_PE
+diff --git a/arm64-asm.c b/arm64-asm.c
+index 4706e2b..c073da1 100644
+--- a/arm64-asm.c
++++ b/arm64-asm.c
+@@ -1903,6 +1903,24 @@ static void asm_wait_timeout(TCCState *s1, int token) {
+     emit_instr32(instr);
+ }
+
++/* Handle SVC #imm16 (the syscall instruction used by ToaruOS libc). */
++static void asm_svc(TCCState *s1)
++{
++    Operand op;
++    uint32_t imm = 0;
++
++    if (tok != TOK_LINEFEED) {
++        if (tok == '#') next();
++        parse_operand(s1, &op);
++        if (!(op.type & OP_IM) || op.e.sym || op.e.v > 0xFFFF) {
++            tcc_error("svc immediate must be a 16-bit unsigned value");
++            return;
++        }
++        imm = op.e.v;
++    }
++    emit_instr32(0xD4000001 | (imm << 5));
++}
++
+ /* Main assembler opcode dispatcher */
+ ST_FUNC void asm_opcode(TCCState *s1, int opcode)
+ {
+@@ -1995,6 +2013,10 @@ ST_FUNC void asm_opcode(TCCState *s1, int opcode)
+             asm_move_wide(s1, opcode);
+             break;
+
++        case TOK_ASM_svc:
++            asm_svc(s1);
++            break;
++
+         case TOK_ASM_mrs:
+         case TOK_ASM_msr:
+             asm_sysreg(s1, opcode);

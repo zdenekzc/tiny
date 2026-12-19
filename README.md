@@ -284,6 +284,29 @@ binutils handles assembly, archives and linker scripts. See
 [`toaruos-tcc/README.md`](toaruos-tcc/README.md) for the compatibility patches
 and manual VM commands.
 
+## Complete ARM64 ToaruOS built with TinyCC
+
+`tests/build-arm64-tcc.sh` provides the same complete-source build for ARM64:
+the kernel, libc, libraries, Kuroko/bim, all applications, `ld.so` and all six
+upstream ARM64 modules are compiled with `aarch64-toaru-tcc`. GNU binutils
+handles assembly, archives and linker scripts.
+
+```sh
+./tests/build-arm64-tcc.sh                 # build, verify, open the graphical session
+RUN=0 ./tests/build-arm64-tcc.sh           # build only
+DEMO=0 ./tests/build-arm64-tcc.sh          # build and start without guest checks
+VISIBLE=0 HEADLESS=1 ./tests/build-arm64-tcc.sh  # leave a serial-only VM running
+```
+
+Outputs are `_build/toaru-kernel-arm64/misaka-kernel`,
+`_build/toaru-kernel-arm64/bootstub` and
+`_build/toaru-userland-arm64/ramdisk.igz`. The `run-arm64.sh` payload is
+included: mini-commander, Tiny IDE, guest `tcc`, `tcc_test`, `/extras/hello`
+and all examples, with `/bin/mc`, `/bin/tcc` and `/bin/tiny-ide` links. The
+guest checks also compile every example. See
+[`toaruos-tcc/README-ARM64.md`](toaruos-tcc/README-ARM64.md) for the ARM64
+compiler revision, runtime helpers and manual VM commands.
+
 ## Optional environment variables
 
 | Variable | Meaning |
@@ -301,7 +324,8 @@ The same variables can be passed to `scripts/toaru-vm.sh start`.
 ```
 tiny/
 ├─ tests/build-toaru.sh      # one-click: stock ToaruOS + payload, build, run
-├─ tests/build-toaru-tcc.sh  # complete ToaruOS kernel + userland built by TinyCC
+├─ tests/build-toaru-tcc.sh  # complete x86-64 kernel + userland built by TinyCC
+├─ tests/build-arm64-tcc.sh  # complete ARM64 kernel + userland built by TinyCC
 ├─ tests/bench-boot.sh     # ISO vs -kernel/-initrd boot timing
 ├─ tests/examples/*.c      # sample programs (copied to /extras/examples)
 ├─ tests/gcc/hello.c       # program built by the host gcc (into /extras)

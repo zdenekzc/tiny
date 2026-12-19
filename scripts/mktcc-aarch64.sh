@@ -49,9 +49,9 @@ if [[ ! -d $SRC ]]; then
 fi
 git -C "$SRC" rev-parse -q --verify HEAD > /dev/null || die "$SRC is not a git clone"
 
-# pin to the same upstream commit as mktcc.sh (the shared tcc-toaru.patch is
-# maintained against it; see mktcc.sh for the reasoning)
-TCC_COMMIT=fc1fc50f7a5b3151a8932e9c2adb784140306db4
+# pin to the ARM64-verified upstream revision and its dedicated patch. The
+# newer x86_64 revision produced a kernel that faulted before the serial log.
+TCC_COMMIT=79ba990875c3c316f8cd06672896063e38f40887
 if [[ $(git -C "$SRC" rev-parse HEAD) != "$TCC_COMMIT" ]]; then
     echo "checking out the pinned TinyCC commit ${TCC_COMMIT:0:7} ..."
     git -C "$SRC" cat-file -e "$TCC_COMMIT^{commit}" 2> /dev/null \
@@ -60,11 +60,11 @@ if [[ $(git -C "$SRC" rev-parse HEAD) != "$TCC_COMMIT" ]]; then
     git -C "$SRC" checkout -qf --detach "$TCC_COMMIT" || die "checkout $TCC_COMMIT"
 fi
 
-# the ToaruOS patch must be applied (it is shared with the x86_64 mktcc.sh)
+# apply the ARM64-specific patch (the x86_64 patch is a different file)
 if git -C "$SRC" diff --quiet -- tcc.h tccpp.c tccelf.c tccgen.c libtcc.c \
        x86_64-link.c arm64-link.c include/tccdefs.h; then
-    echo "applying tcc-toaru.patch ..."
-    git -C "$SRC" apply --whitespace=nowarn "$DIR/tcc/toaru/tcc-toaru.patch" \
+    echo "applying tcc-aarch64-toaru.patch ..."
+    git -C "$SRC" apply --whitespace=nowarn "$DIR/tcc/toaru/tcc-aarch64-toaru.patch" \
         || die "git apply tcc-toaru.patch"
 fi
 
