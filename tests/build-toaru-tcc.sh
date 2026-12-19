@@ -4,6 +4,8 @@
 #   ./tests/build-toaru-tcc.sh       # build, verify headless, open the graphical session
 #   RUN=0 ./tests/build-toaru-tcc.sh # build only (no QEMU)
 #   DEMO=0 ./tests/build-toaru-tcc.sh # build and start without the smoke test
+#   PAYLOAD_TEST=1 ./tests/build-toaru-tcc.sh
+#                                    # also run MC/Tiny IDE interactive UI checks
 #   VISIBLE=0 HEADLESS=1 ./tests/build-toaru-tcc.sh
 #                                    # verify headless, leave a headless VM running
 #
@@ -19,6 +21,8 @@
 # The stock ISO is needed only for the control ramdisk of the standalone kernel
 # build and for the initial TinyCC sysroot. The final userland ramdisk contains
 # newly compiled static applications, not applications copied from the ISO.
+# prepare-payload.sh then adds the run-toaru.sh payload under /extras:
+# mini-commander, Tiny IDE, guest tcc, tcc_test, hello and all examples.
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -33,6 +37,8 @@ INITRD="$BUILD/toaru-userland-tcc/ramdisk.igz"
 VM="$REPO_ROOT/scripts/toaru-vm.sh"
 RUN=${RUN:-1}
 DEMO=${DEMO:-1}
+PAYLOAD_TEST=${PAYLOAD_TEST:-0}
+export PAYLOAD_TEST
 VISIBLE=${VISIBLE:-1}
 HEADLESS=${HEADLESS:-0}
 FINAL_VISIBLE=$VISIBLE
@@ -62,7 +68,8 @@ if [[ ! -d $TOARU_SRC/.git ]]; then
     git clone --depth 1 --branch v2.3.2 \
         https://github.com/klange/toaruos.git "$TOARU_SRC" || die "git clone ToaruOS"
 fi
-if [[ ! -x $TCC || ! -f $BUILD/tcc-toaru/lib/libtcc1.a || ! -d $TCC_SRC/include ]]; then
+if [[ ! -x $TCC || ! -f $BUILD/tcc-toaru/lib/libtcc1.a || ! -d $TCC_SRC/include ||
+      ! -f $BUILD/tcc-toaru/tcc-guest || ! -f $BUILD/tcc-toaru/test ]]; then
     echo "== building the ToaruOS cross TinyCC ..."
     "$REPO_ROOT/scripts/mktcc.sh" || die "mktcc.sh"
 fi
@@ -71,65 +78,13 @@ echo "== building the ToaruOS kernel with TinyCC ..."
 sh "$REPO_ROOT/toaruos-tcc/build-kernel-tcc.sh"
 echo "== building the complete ToaruOS userland with TinyCC ..."
 sh "$REPO_ROOT/toaruos-tcc/build-userland-tcc.sh"
+echo "== adding mini-commander, Tiny IDE, guest tcc and examples ..."
+bash "$REPO_ROOT/toaruos-tcc/prepare-payload.sh"
 [[ -s $KERNEL && -s $INITRD ]] || die "build finished without kernel.mb/ramdisk.igz"
 gzip -t "$INITRD"
 
-VM_TEST_STARTED=0
-cleanup() {
-    if (( VM_TEST_STARTED )); then
-        WORK="$BUILD/toaruos-tcc-demo-vm" "$VM" stop >/dev/null 2>&1 || true
-    fi
-}
-trap cleanup EXIT
-
 if (( DEMO )); then
-    echo "== checking the complete TinyCC system in a headless VM ..."
-    export WORK="$BUILD/toaruos-tcc-demo-vm"
-    export KERNEL INITRD VISIBLE=0 HEADLESS=1
-    "$VM" stop >/dev/null 2>&1 || true
-    "$VM" start || die "starting the verification VM"
-    VM_TEST_STARTED=1
-
-    prompt=0
-    answered=0
-    for _ in $(seq 1 60); do
-        if "$VM" log 5 2>/dev/null | grep -q 'root@livecd'; then
-            prompt=1
-            break
-        fi
-        # ttysize asks the terminal for its size. Its own timeout works, but an
-        # immediate answer makes the automated boot deterministic.
-        if (( ! answered )) && grep -Fq "$(printf '\033')[6n" "$WORK/out.log" 2>/dev/null; then
-            "$VM" send "$(printf '\033[24;80R')" >/dev/null 2>&1 || true
-            answered=1
-        fi
-        sleep 1
-    done
-    if (( ! prompt )); then
-        "$VM" log 100 || true
-        die "the TinyCC system did not reach root@livecd"
-    fi
-
-    "$VM" send 'echo TOARU_TCC_"OK"; uname -a; ps; hello; esh -v; echo TOARU_TCC_"DONE"'
-    finished=0
-    for _ in $(seq 1 20); do
-        if grep -q 'TOARU_TCC_DONE' "$WORK/out.log" 2>/dev/null; then
-            finished=1
-            break
-        fi
-        sleep 1
-    done
-    (( finished )) || die "the guest did not finish the smoke-test commands"
-    for expected in 'Misaka ' 'PID CMD' 'Hello, world.' 'esh 1.'; do
-        grep -Fq "$expected" "$WORK/out.log" || die "missing guest output: $expected"
-    done
-    if grep -Eq 'Segmentation fault|Panic!|unsupported relocation|TRACE ' "$WORK/out.log"; then
-        "$VM" log 100 || true
-        die "the guest reported a boot/runtime failure"
-    fi
-    echo "== TinyCC guest smoke test passed: uname, ps, hello and esh -v"
-    cleanup
-    VM_TEST_STARTED=0
+    bash "$REPO_ROOT/toaruos-tcc/check-guest.sh"
 fi
 
 if (( RUN )); then

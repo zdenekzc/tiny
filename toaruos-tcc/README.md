@@ -37,6 +37,28 @@ VISIBLE=0 HEADLESS=1 ./scripts/toaru-vm.sh start
 
 Stop that VM with the same `WORK` and `./scripts/toaru-vm.sh stop`.
 
+## run-toaru.sh payload
+
+After building the userland, `tests/build-toaru-tcc.sh` runs
+`prepare-payload.sh`. It builds mini-commander and Tiny IDE when needed and adds
+this layout to the ramdisk:
+
+```text
+/extras/mc
+/extras/tiny-ide
+/extras/tcc/{bin/tcc,include,lib}
+/extras/tcc_test
+/extras/hello
+/extras/examples/*.c
+/extras/compile_examples.sh
+/extras/nuklear.h
+```
+
+`/bin/mc`, `/bin/tcc` and `/bin/tiny-ide` are symlinks to those payload files.
+The `/extras/tcc` sysroot is the same one used by `run-toaru.sh`; it is separate
+from the newly compiled system libc. Files from the repository's `user/`
+directory are copied into `/extras` as well.
+
 ## What is built
 
 All ToaruOS C is compiled by `x86_64-toaru-tcc`:
@@ -90,8 +112,13 @@ with the same header.
 
 `tests/build-toaru-tcc.sh` boots the resulting kernel and complete ramdisk in a
 headless QEMU VM, waits for `root@livecd` and checks `uname -a`, `ps`, `hello`
-and `esh -v`. Startup modules must load without relocation errors or a kernel
-panic. The graphical session is the default; use `VISIBLE=0 HEADLESS=1` for a
+and `esh -v`. `check-guest.sh` also runs `tcc_test`, compiles `tcc_hello.c` and
+all other examples inside the guest. With `PAYLOAD_TEST=1`, it also checks
+mini-commander's command line and F9/F10 handling and builds/runs the example
+from Tiny IDE with F5. The interactive checks are opt-in because serial-terminal
+timing is slower and less deterministic than the compiler checks. Startup
+modules must load without relocation errors or a kernel panic. The graphical
+session is the default; use `VISIBLE=0 HEADLESS=1` for a
 serial-only VM. The graphical build was also checked with a QEMU `screendump`:
 the wallpaper, desktop icons, notifications, populated top panel and the
 "Welcome to ToaruOS!" tutorial window appear without PEX errors.

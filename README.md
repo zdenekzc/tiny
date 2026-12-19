@@ -274,8 +274,13 @@ VISIBLE=0 HEADLESS=1 ./tests/build-toaru-tcc.sh  # leave a headless VM running
 ```
 
 Outputs are `_build/toaru-kernel-tcc/kernel.mb` and
-`_build/toaru-userland-tcc/ramdisk.igz`. No ToaruOS C is compiled with GCC;
-GNU binutils handles assembly, archives and linker scripts. See
+`_build/toaru-userland-tcc/ramdisk.igz`. The ramdisk also includes the same
+payload as `run-toaru.sh`: mini-commander, Tiny IDE, guest `tcc`, `tcc_test`,
+`/extras/hello`, all examples and `/extras/compile_examples.sh`, with `/bin/mc`,
+`/bin/tcc` and `/bin/tiny-ide` links. The guest checks compile every example;
+`PAYLOAD_TEST=1` also exercises mini-commander and Tiny IDE interactively. No
+ToaruOS C is compiled with GCC; GNU
+binutils handles assembly, archives and linker scripts. See
 [`toaruos-tcc/README.md`](toaruos-tcc/README.md) for the compatibility patches
 and manual VM commands.
 
